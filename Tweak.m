@@ -5,6 +5,21 @@
 #import <math.h>
 #import "RTLCGesture.h"
 
+// LiveContainer exposes its guest state through these NSUserDefaults methods.
+// Check availability at runtime to avoid a hard dependency on its internals.
+@interface NSUserDefaults (RTLCGuestContext)
++ (NSDictionary *)guestAppInfo;
++ (NSString *)lcGuestAppId;
+@end
+
+static BOOL RTLCIsGuestApp(void) {
+    if ([NSUserDefaults respondsToSelector:@selector(guestAppInfo)])
+        return [NSUserDefaults guestAppInfo] != nil;
+    if ([NSUserDefaults respondsToSelector:@selector(lcGuestAppId)])
+        return [NSUserDefaults lcGuestAppId].length > 0;
+    return NO;
+}
+
 static NSString *const RTLCSideKey = @"ReturnToLC.edge.left";
 static NSString *const RTLCHeightKey = @"ReturnToLC.edge.fraction";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
@@ -277,7 +292,7 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
 }
 - (void)returnToLC {
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (now < self.nextOpenTime || !self.window) return;
+    if (now < self.nextOpenTime || !self.window || !RTLCIsGuestApp()) return;
     self.nextOpenTime = now + 1;
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:RTLCReturnURL] options:@{}
@@ -322,6 +337,7 @@ static void refreshWindow(UIWindow *window, BOOL selected) {
 }
 static void refresh(void) {
     UIApplication *app = UIApplication.sharedApplication;
+    BOOL isGuest = RTLCIsGuestApp();
     for (UIScene *scene in app.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState != UISceneActivationStateForegroundActive)
             continue;
@@ -332,11 +348,11 @@ static void refresh(void) {
             if (!chosen || window.isKeyWindow) chosen = window;
             if (window.isKeyWindow) break;
         }
-        for (UIWindow *window in windows) refreshWindow(window, window == chosen);
+        for (UIWindow *window in windows) refreshWindow(window, isGuest && window == chosen);
     }
     if ([app.delegate respondsToSelector:@selector(window)]) {
         UIWindow *legacyWindow = app.delegate.window;
-        if (legacyWindow && !legacyWindow.windowScene) refreshWindow(legacyWindow, isCandidate(legacyWindow));
+        if (legacyWindow && !legacyWindow.windowScene) refreshWindow(legacyWindow, isGuest && isCandidate(legacyWindow));
     }
 }
 static void scheduleRefresh(void) {
@@ -348,6 +364,9 @@ static void scheduleRefresh(void) {
 
 __attribute__((constructor)) static void RTLCStart(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        // The launcher can load global tweaks too (LCLoadTweaksToSelf).
+        // Guest state is populated before TweakLoader runs in a guest process.
+        if (!RTLCIsGuestApp()) return;
         NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
         for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification,
              UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIWindowDidBecomeKeyNotification]) {
