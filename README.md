@@ -4,7 +4,7 @@
 
 ## 用途
 
-ReturnToLC Edge 是 LiveContainer 的非官方侧边返回插件。加载后，侧键会出现在指定的容器 App 内。轻点侧键会调用 LiveContainer 自带的返回入口，不用开启多任务模式，也不用创建快捷指令。它不是独立 App 或 IPA，不会在主屏幕或容器外的 App 中显示。
+ReturnToLC Edge 是 LiveContainer 的非官方插件。它在加载插件的容器 App 内显示一个可拖动的 Liquid Glass 悬浮返回按钮，轻点即可请求返回 LiveContainer 主界面，无需开启多任务模式或设置快捷指令。它不是独立 App 或 IPA，不会在系统主屏幕或容器外的 App 中显示。
 
 v0.4.1 修复了全局加载时 LiveContainer 主界面也显示侧键的问题。
 
