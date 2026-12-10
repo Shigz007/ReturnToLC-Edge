@@ -55,3 +55,7 @@ v0.4.1 has been confirmed to run on the project author’s device. It has not be
 ## Build from source
 
 Use GitHub Actions, or run bash build.sh on a Mac with the iPhoneOS 26 SDK or later. Build outputs are in out.
+
+## License
+
+ReturnToLC Edge is licensed under the [GNU Affero General Public License, version 3 (AGPL-3.0)](LICENSE).
