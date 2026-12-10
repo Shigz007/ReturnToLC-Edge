@@ -1,4 +1,4 @@
-# ReturnToLC Edge v0.4
+# ReturnToLC Edge v0.4.1
 
 [简体中文](README.md) | English
 
@@ -6,11 +6,13 @@
 
 ReturnToLC Edge is an unofficial LiveContainer tweak. It adds a side button inside container apps configured to load it. Tapping the button uses LiveContainer’s existing return action. Multitasking mode and a separate Shortcut are not required. It is not a standalone app or an IPA, and it does not appear on the Home Screen or in apps outside LiveContainer.
 
+v0.4.1 fixes the side button appearing on the LiveContainer launcher when the tweak is loaded globally.
+
 ## Before you start
 
 Make sure the target app already runs in LiveContainer with TweakLoader enabled. Download ReturnToLC-Edge-v0.4.dylib from Assets on the release page and save it to Files. You can ignore the source archives unless you want to build it yourself.
 
-[Download v0.4](https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4)
+[Download v0.4.1](https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4.1)
 
 ## Load the tweak in LiveContainer
 
@@ -48,7 +50,7 @@ If Tweak Folder is read-only, the official guide notes that shared apps cannot e
 
 ## Testing status
 
-v0.4 has been confirmed to run on the project author’s device. It has not been tested across all devices, OS versions, LiveContainer versions or container apps, so it remains a prerelease. GitHub Actions passed the gesture logic tests and verified the iOS arm64 build, architecture and ad hoc signature. SHA256SUMS.txt is available with the release.
+v0.4.1 has been confirmed to run on the project author’s device. It has not been tested across all devices, OS versions, LiveContainer versions or container apps, so it remains a prerelease. GitHub Actions passed the gesture logic tests and verified the iOS arm64 build, architecture and ad hoc signature. SHA256SUMS.txt is available with the release.
 
 ## Build from source
 
