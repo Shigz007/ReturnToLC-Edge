@@ -10,7 +10,7 @@ v0.4.1 修复了全局加载时 LiveContainer 主界面也显示侧键的问题�
 
 ## 准备工作
 
-确认目标 App 已能从 LiveContainer 正常打开，并允许 TweakLoader 加载插件。从发行页的 Assets 下载 ReturnToLC-Edge-v0.4.dylib，存到「文件」。Source code 是源码，只试用的话不用下载。
+确认目标 App 已能从 LiveContainer 正常打开，并允许 TweakLoader 加载插件。从发行页的 Assets 下载 ReturnToLC-Edge-v0.4.1.dylib，存到「文件」。Source code 是源码，只试用的话不用下载。
 
 [下载 v0.4.1](https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4.1)
 
