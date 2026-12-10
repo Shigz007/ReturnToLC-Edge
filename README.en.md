@@ -4,7 +4,7 @@
 
 ## What it does
 
-ReturnToLC Edge is an unofficial LiveContainer tweak. It adds a side button inside container apps configured to load it. Tapping the button uses LiveContainer’s existing return action. Multitasking mode and a separate Shortcut are not required. It is not a standalone app or an IPA, and it does not appear on the Home Screen or in apps outside LiveContainer.
+ReturnToLC Edge is an unofficial LiveContainer tweak that adds a draggable Liquid Glass floating back button to guest apps. Tap it to return to the LiveContainer launcher without enabling multitasking or setting up a Shortcut. It is not a standalone app or an IPA, and it does not appear on the Home Screen or in apps outside LiveContainer.
 
 v0.4.1 fixes the side button appearing on the LiveContainer launcher when the tweak is loaded globally.
 
