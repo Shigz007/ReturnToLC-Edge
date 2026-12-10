@@ -15,14 +15,20 @@ int main(void) {
     assert(RTLCDragScale(0, 8) == 0.5);
     assert(fabs(RTLCDragScale(3, 4) - 0.2) < 0.000001);
 
-    assert(RTLCClassifyRelease(true, false, true, false) == RTLCReleaseActivate);
-    assert(RTLCClassifyRelease(true, false, true, true) == RTLCReleaseHold);
-    assert(RTLCClassifyRelease(true, false, false, false) == RTLCReleaseCancel);
-    assert(RTLCClassifyRelease(true, false, false, true) == RTLCReleaseCancel);
-    assert(RTLCClassifyRelease(true, true, true, false) == RTLCReleaseDock);
-    assert(RTLCClassifyRelease(true, true, false, true) == RTLCReleaseDock);
-    assert(RTLCClassifyRelease(false, false, true, false) == RTLCReleaseCancel);
-    assert(RTLCClassifyRelease(false, false, true, true) == RTLCReleaseCancel);
-    assert(RTLCClassifyRelease(false, true, true, true) == RTLCReleaseCancel);
+    assert(!RTLCShouldMove(true, false));
+    assert(!RTLCShouldMove(false, true));
+    assert(RTLCShouldMove(true, true));
+
+    // A tap, an uninterrupted hold, and the timer-delivery fallback.
+    assert(RTLCClassifyRelease(true, false, true, false, false) == RTLCReleaseActivate);
+    assert(RTLCClassifyRelease(true, false, true, true, true) == RTLCReleaseHold);
+    assert(RTLCClassifyRelease(true, false, true, false, true) == RTLCReleaseHold);
+    // Sliding before unlock must not move, dock, or accidentally activate.
+    assert(RTLCClassifyRelease(true, true, true, false, false) == RTLCReleaseCancel);
+    assert(RTLCClassifyRelease(true, true, true, false, true) == RTLCReleaseCancel);
+    assert(RTLCClassifyRelease(true, true, false, true, true) == RTLCReleaseDock);
+    assert(RTLCClassifyRelease(true, false, false, false, false) == RTLCReleaseCancel);
+    assert(RTLCClassifyRelease(false, false, true, false, false) == RTLCReleaseCancel);
+    assert(RTLCClassifyRelease(false, true, true, true, true) == RTLCReleaseCancel);
     return 0;
 }

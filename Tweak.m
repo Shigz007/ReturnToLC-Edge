@@ -100,7 +100,7 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
     self.accessibilityLabel = @"返回 LiveContainer";
-    self.accessibilityHint = @"轻点返回，拖动可换边或调整高度";
+    self.accessibilityHint = @"轻点返回，长按后拖动可换边或调整高度";
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     _leading = [defaults boolForKey:RTLCSideKey];
@@ -263,7 +263,7 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     BOOL ended = touch.state == UIGestureRecognizerStateEnded;
     if (touch.moved || touch.state != UIGestureRecognizerStateChanged)
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(fireHoldFeedback) object:nil];
-    if (touch.moved && (ended || touch.state == UIGestureRecognizerStateChanged)) {
+    if (RTLCShouldMove(touch.moved, self.holdFired) && (ended || touch.state == UIGestureRecognizerStateChanged)) {
         CGRect area = [self movementArea];
         CGFloat dx = touch.point.x - touch.origin.x, dy = touch.point.y - touch.origin.y;
         CGFloat scale = RTLCDragScale(dx, dy);
@@ -274,8 +274,8 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     }
     if (touch.state == UIGestureRecognizerStateChanged) return;
     BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], touch.point);
-    BOOL held = self.holdFired || touch.elapsed >= RTLCHoldDuration;
-    RTLCReleaseAction action = RTLCClassifyRelease(ended, touch.moved, inside, held);
+    BOOL elapsedHold = touch.elapsed >= RTLCHoldDuration;
+    RTLCReleaseAction action = RTLCClassifyRelease(ended, touch.moved, inside, self.holdFired, elapsedHold);
     if (action == RTLCReleaseHold) [self fireHoldFeedback];
     self.tracking = NO;
     if (action == RTLCReleaseDock) {
@@ -318,6 +318,32 @@ static BOOL isCandidate(UIWindow *window) {
     return window && !window.hidden && window.alpha > 0.01 && window.rootViewController
         && window.windowLevel == UIWindowLevelNormal;
 }
+// Layer z-order is visual only. Give the overlay first refusal for touches
+// inside its own hit area, preserving the normal window routing everywhere else.
+static UIView *(*RTLCOriginalWindowHitTest)(UIWindow *, SEL, CGPoint, UIEvent *);
+
+static UIView *RTLCWindowHitTest(UIWindow *window, SEL selector, CGPoint point, UIEvent *event) {
+    RTLCEdgeOverlay *overlay = objc_getAssociatedObject(window, &overlayKey);
+    if (overlay && overlay.superview == window && event && event.type == UIEventTypeTouches
+        && isCandidate(window) && window.userInteractionEnabled
+        && (!window.windowScene || window.windowScene.activationState == UISceneActivationStateForegroundActive)
+        && CGRectContainsPoint(window.bounds, point)) {
+        CGPoint local = [overlay convertPoint:point fromView:window];
+        UIView *hit = [overlay hitTest:local withEvent:event];
+        if (hit) return hit;
+    }
+    return RTLCOriginalWindowHitTest(window, selector, point, event);
+}
+
+static void RTLCInstallWindowHitTest(void) {
+    Class cls = UIWindow.class;
+    SEL selector = @selector(hitTest:withEvent:);
+    Method method = class_getInstanceMethod(cls, selector);
+    if (!method) return;
+    RTLCOriginalWindowHitTest = (UIView *(*)(UIWindow *, SEL, CGPoint, UIEvent *))method_getImplementation(method);
+    class_replaceMethod(cls, selector, (IMP)RTLCWindowHitTest, method_getTypeEncoding(method));
+}
+
 static void refreshWindow(UIWindow *window, BOOL selected) {
     RTLCEdgeOverlay *overlay = objc_getAssociatedObject(window, &overlayKey);
     if (!selected) {
@@ -329,6 +355,8 @@ static void refreshWindow(UIWindow *window, BOOL selected) {
     }
     if (!overlay) {
         overlay = [[RTLCEdgeOverlay alloc] initWithFrame:window.bounds];
+        // Keep the guest overlay above ordinary sibling layers in the same window.
+        overlay.layer.zPosition = 1000;
         objc_setAssociatedObject(window, &overlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (overlay.superview != window) [window addSubview:overlay];
@@ -367,6 +395,7 @@ __attribute__((constructor)) static void RTLCStart(void) {
         // The launcher can load global tweaks too (LCLoadTweaksToSelf).
         // Guest state is populated before TweakLoader runs in a guest process.
         if (!RTLCIsGuestApp()) return;
+        RTLCInstallWindowHitTest();
         NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
         for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification,
              UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIWindowDidBecomeKeyNotification]) {

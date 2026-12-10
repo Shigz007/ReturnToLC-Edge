@@ -25,10 +25,15 @@ typedef enum {
     RTLCReleaseHold
 } RTLCReleaseAction;
 
-static inline RTLCReleaseAction RTLCClassifyRelease(bool endedNormally, bool dragged, bool inside, bool held) {
+static inline bool RTLCShouldMove(bool moved, bool dragUnlocked) {
+    return moved && dragUnlocked;
+}
+
+static inline RTLCReleaseAction RTLCClassifyRelease(bool endedNormally, bool moved, bool inside,
+                                                       bool dragUnlocked, bool elapsedHold) {
     if (!endedNormally) return RTLCReleaseCancel;
-    if (dragged) return RTLCReleaseDock;
+    if (moved) return RTLCShouldMove(moved, dragUnlocked) ? RTLCReleaseDock : RTLCReleaseCancel;
     if (!inside) return RTLCReleaseCancel;
-    return held ? RTLCReleaseHold : RTLCReleaseActivate;
+    return (dragUnlocked || elapsedHold) ? RTLCReleaseHold : RTLCReleaseActivate;
 }
 #endif
