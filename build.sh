@@ -17,6 +17,6 @@ xcrun --sdk iphoneos clang -arch arm64 -isysroot "$sdk" -miphoneos-version-min=1
     -current_version 0.4.0 -compatibility_version 0.2.0 -o out/ReturnToLC.dylib
 codesign --force --sign - --timestamp=none out/ReturnToLC.dylib
 codesign --verify --strict --verbose=2 out/ReturnToLC.dylib
-xcrun lipo -verify_arch arm64 out/ReturnToLC.dylib
+xcrun lipo out/ReturnToLC.dylib -verify_arch arm64
 xcrun otool -hv -L out/ReturnToLC.dylib
 ( cd out && shasum -a 256 ReturnToLC.dylib > SHA256SUMS.txt )
