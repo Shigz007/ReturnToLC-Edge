@@ -1,44 +1,55 @@
-# ReturnToLC Edge
+ReturnToLC Edge v0.4
 
-[简体中文](README.md) · English
+English. 简体中文：https://github.com/Shigz007/ReturnToLC-Edge/blob/main/README.md
 
-ReturnToLC Edge is an unofficial tweak for LiveContainer. It adds an edge button inside container apps that load it. A tap calls LiveContainer’s existing return URL, without requiring multitasking or a separate Shortcut.
+What it does
 
-It is not a standalone app, an IPA, or a replacement for LiveContainer. It does not add a button to the Home Screen or to apps outside LiveContainer.
+ReturnToLC Edge is an unofficial LiveContainer tweak. It adds a side button inside container apps configured to load it. Tapping the button uses LiveContainer’s existing return action. Multitasking mode and a separate Shortcut are not required. It is not a standalone app or an IPA, and it does not appear on the Home Screen or in apps outside LiveContainer.
 
-## Load the tweak in LiveContainer
+Before you start
 
-Before you start, confirm that the target app already runs in LiveContainer and has TweakLoader enabled.
+Make sure the target app already runs in LiveContainer with TweakLoader enabled. Download ReturnToLC-Edge-v0.4.dylib from Assets on the release page and save it to Files. You can ignore the source archives unless you want to build it yourself.
 
-1. Download `ReturnToLC-Edge-v0.4.dylib` from [Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases) and save it to Files. You do not need the source archive or Xcode to try it.
-2. In LiveContainer, create and open a folder under **Tweaks** (for example, `ReturnToLC`). Choose **+ → Import Tweak** and select the dylib.
-3. In the settings of one container app, set **Tweak Folder** to that folder. Fully quit the app and launch it again from LiveContainer. Disable any old copy when replacing it.
-4. Test tap, hold and drag in that one app first. To enable the tweak more broadly, import it into the **Tweaks root**. This applies only to container apps that allow tweak loading, not to iOS system-wide.
+Release page: https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4
 
-**To disable it:** clear the app’s **Tweak Folder**, or remove the dylib from the folder that loads it, then restart the app. Do not uninstall the target app.
+Load the tweak in LiveContainer
 
-[Official LiveContainer Tweaks guide](https://livecontainer.github.io/docs/guides/tweaks)
+Step 1: Open Tweaks in LiveContainer and create a folder, such as ReturnToLC. Open that folder, tap Add, choose Import Tweak, and select the dylib.
 
-## Gestures and appearance
+Step 2: Open the settings for one target container app. Set Tweak Folder to ReturnToLC. If an older copy was loaded, check both the Tweaks root and the app’s folder so that only one copy loads.
 
-| Gesture | Behavior |
-| --- | --- |
-| Tap | Requests a return to the LiveContainer home screen. The host may ask for confirmation. |
-| Hold still for about 0.45 seconds | Attempts one haptic pulse. Releasing does not navigate. The pulse depends on device support. |
-| Move about 4 pt, then drag | Does not navigate. On release, the key docks to the nearest edge and saves its position per container app. |
+Step 3: Fully quit the target app and relaunch it from LiveContainer. The button defaults to the right edge, about 60 percent down the screen. Returning to the Home Screen does not fully quit the app.
 
-On iOS and iPadOS 26 or later, the tweak requests native UIKit Liquid Glass. Earlier versions use system blur. You do not need to recompile for each guest app, but host compatibility behavior, system settings and background content may change the look. Reduce Motion disables the custom press deformation and spring animations.
+Step 4: Test with one app first. To enable it for more container apps, put the dylib in the Tweaks root instead. Avoid keeping copies in both places. This applies only to container apps that allow tweaks, not to iOS system-wide.
 
-## Verification status
+If Tweak Folder is read-only, the official guide notes that shared apps cannot edit this setting. Follow the guide if you choose to switch that app to private mode.
 
-v0.4 is a prerelease. GitHub Actions passed the gesture logic tests, built for iOS arm64, and verified the architecture and ad hoc signature. **It has not been tested on a physical device.** Behavior may vary across apps, host SDKs, and secondary LiveContainer instances such as LC2 or LC3.
+Official Tweaks guide: https://livecontainer.github.io/docs/guides/tweaks
 
-- **Tap does not return:** check whether the current LiveContainer can open `livecontainer://livecontainer-launch?bundle-name=ui` independently, and look for a confirmation prompt.
-- **Missing or duplicate button:** check TweakLoader, the selected folder, and any old copy in the Tweaks root.
-- **Glass looks flat or haptics are absent:** test over a detailed background and check system transparency and haptic settings. Neither behavior is device-verified.
+Use the side button
 
-## Build from source
+Tap: Requests a return to the LiveContainer home screen. If LiveContainer asks for confirmation, follow the prompt.
 
-Use [GitHub Actions](https://github.com/Shigz007/ReturnToLC-Edge/actions/workflows/build.yml) or run `bash build.sh` on a Mac with the iPhoneOS 26 SDK or newer. The outputs are `out/ReturnToLC.dylib` and `out/SHA256SUMS.txt`.
+Hold still: After about 0.45 seconds the tweak attempts one haptic pulse. Releasing does not navigate. Haptic feedback depends on device support and settings.
 
-The tweak uses LiveContainer’s built-in return URL, with an edge control inspired by Andarium. Related upstream discussion: [LiveContainer #1293](https://github.com/LiveContainer/LiveContainer/discussions/1293).
+Drag: Moving about 4 pt starts a drag and cancels the tap. When released, the button docks to the nearest side and saves its position per container app.
+
+Appearance: On iOS and iPadOS 26 or later the tweak requests UIKit Liquid Glass. Earlier versions use system blur. The background, accessibility settings and host compatibility behavior can affect the result.
+
+Disable, update or troubleshoot
+
+Disable: Clear Tweak Folder for a per-app setup, or remove the dylib from the Tweaks root for a global setup. Fully quit and relaunch the target app. You do not need to uninstall it.
+
+Update: Move the old dylib out of the folder that loads it, import the new copy, then restart the target app.
+
+Missing or duplicate button: Check TweakLoader, the selected folder, whether the app was fully restarted, and whether two copies are loaded.
+
+Tap does not return: Check for a confirmation prompt. You can also test livecontainer://livecontainer-launch?bundle-name=ui independently to check the return action itself.
+
+Testing status
+
+v0.4 has been confirmed to run on the project author’s device. It has not been tested across all devices, OS versions, LiveContainer versions or container apps, so it remains a prerelease. GitHub Actions passed the gesture logic tests and verified the iOS arm64 build, architecture and ad hoc signature. SHA256SUMS.txt is available with the release.
+
+Build from source
+
+Use GitHub Actions, or run bash build.sh on a Mac with the iPhoneOS 26 SDK or later. Build outputs are in out.

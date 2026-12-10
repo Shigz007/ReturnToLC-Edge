@@ -1,44 +1,55 @@
-# ReturnToLC Edge
+ReturnToLC Edge v0.4
 
-简体中文 · [English](README.en.md)
+简体中文。English: https://github.com/Shigz007/ReturnToLC-Edge/blob/main/README.en.md
 
-ReturnToLC Edge 是一个非官方的 LiveContainer tweak。在启用它的容器 App 内，它会显示一枚贴边侧键。轻点侧键会调用 LiveContainer 已有的返回入口，无需打开多任务模式或额外创建快捷指令。
+用途
 
-这不是独立 App、IPA 或 LiveContainer 的替代品，也不会在 iOS 主屏幕或普通 App 中添加按钮。
+ReturnToLC Edge 是 LiveContainer 的非官方侧边返回插件。加载后，侧键会出现在指定的容器 App 内。轻点侧键会调用 LiveContainer 自带的返回入口，不用开启多任务模式，也不用创建快捷指令。它不是独立 App 或 IPA，不会在主屏幕或容器外的 App 中显示。
 
-## 在 LiveContainer 中加载
+准备工作
 
-前提：设备已经能通过 LiveContainer 运行目标 App，且该 App 未关闭 TweakLoader。
+确认目标 App 已能从 LiveContainer 正常打开，并允许 TweakLoader 加载插件。从发行页的 Assets 下载 ReturnToLC-Edge-v0.4.dylib，存到「文件」。Source code 是源码，只试用的话不用下载。
 
-1. 在 [Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases) 下载 `ReturnToLC-Edge-v0.4.dylib`，存到「文件」。只想试用的话，不需要下载源码或安装 Xcode。
-2. 在 LiveContainer 的 **Tweaks** 中新建并打开一个文件夹（例如 `ReturnToLC`），点 **＋ → Import Tweak**，选择 dylib。
-3. 打开一个容器 App 的设置，将 **Tweak Folder** 指向这个文件夹。完全退出该 App，再从 LiveContainer 重新打开。替换旧版时先停用旧副本，避免重复加载。
-4. 确认轻点可返回、原地长按不跳转、拖动跟手且松手能吸边。确认单个 App 正常后，再考虑把 dylib 放在 **Tweaks 根目录**。这只会覆盖允许加载 tweak 的容器 App，不是系统全局。
+发行页：https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4
 
-**停用：**取消目标 App 的 **Tweak Folder**，或从它实际加载的 Tweaks 文件夹移走 dylib，然后重启目标 App。不要卸载目标 App。
+在 LiveContainer 中加载
 
-[LiveContainer 官方 Tweaks 指南](https://livecontainer.github.io/docs/guides/tweaks)
+第一步：打开 LiveContainer 的 Tweaks，新建一个文件夹，例如 ReturnToLC。进入这个文件夹，点「＋」再选「Import Tweak」，导入刚下载的 dylib。
 
-## 手势和样式
+第二步：打开一个目标容器 App 的设置，在 Tweak Folder 里选 ReturnToLC。如果装过旧版，检查全局目录和专用文件夹，只保留一份正在加载的插件。
 
-| 操作 | 行为 |
-| --- | --- |
-| 轻点 | 请求返回 LiveContainer 主界面；宿主可能弹出切换确认。 |
-| 原地长按约 0.45 秒 | 尝试触发一次震动，松手不跳转。设备是否支持震动以实机为准。 |
-| 移动约 4 pt 后继续拖动 | 拖动时不触发返回；松手吸到最近一侧，并按容器 App 保存位置。 |
+第三步：完全退出目标 App，再从 LiveContainer 打开。侧键默认出现在屏幕右边，约六成高度。只按了 Home 手势回到桌面不算退出 App。
 
-iOS / iPadOS 26 及以上优先使用 UIKit 原生 Liquid Glass，较早版本走系统磨砂。dylib 不需要为每个容器 App 单独编译，但玻璃效果仍可能受宿主兼容模式、系统设置和背景影响。开启「减弱动态效果」时不使用自定义形变和弹簧。
+第四步：先在这一个 App 里测试。确认正常后，如果想让其他允许加载插件的容器 App 也显示侧键，可以把 dylib 放到 Tweaks 根目录。不要在根目录和专用文件夹同时放同一插件。这里的全局只指 LiveContainer 内允许加载插件的 App。
 
-## 验证状态
+如果 Tweak Folder 是灰色，LiveContainer 的官方指南说明，共享模式下该设置只能查看；可以按官方指南切换到私有模式后配置。本插件不要求你切换不需要使用的 App。
 
-v0.4 是预发行版。已在 GitHub Actions 通过手势逻辑测试、iOS arm64 编译、ad hoc 签名及架构校验。**没有做实机兼容性验证。** 不保证每个 App、不同 SDK 的宿主和 LC2 / LC3 都有相同表现。
+官方 Tweaks 指南：https://livecontainer.github.io/docs/guides/tweaks
 
-- **按下没返回：**先单独验证当前 LiveContainer 能否打开 `livecontainer://livecontainer-launch?bundle-name=ui`，并留意是否弹出切换确认。
-- **按钮没出现或出现两次：**检查 App 的 TweakLoader、Tweak Folder，以及全局目录是否仍有旧副本。
-- **玻璃效果太淡或没有震动：**先用有明显色块的背景测试，并检查系统的透明度与触感设置；这两项尚未实机验证。
+侧键怎么用
 
-## 从源码构建
+轻点：向 LiveContainer 发出返回主界面的请求。若出现 LiveContainer 的切换确认，按界面提示继续。
 
-可使用 [GitHub Actions](https://github.com/Shigz007/ReturnToLC-Edge/actions/workflows/build.yml)，或在安装了 iPhoneOS 26 及以上 SDK 的 Mac 上运行 `bash build.sh`。输出为 `out/ReturnToLC.dylib`，旁边是 `SHA256SUMS.txt`。
+原地长按：约 0.45 秒后尝试震动一次，松手不返回。是否能感到震动取决于设备和系统设置。
 
-项目用 LiveContainer 自带的 URL Scheme 实现返回，侧键灵感来自 Andarium。相关上游讨论：[LiveContainer #1293](https://github.com/LiveContainer/LiveContainer/discussions/1293)。
+拖动：手指移动约 4 pt 后进入拖动，不再触发返回。松手后侧键会吸到最近的一边，位置按容器 App 保存。
+
+外观：iOS 和 iPadOS 26 及以上请求 UIKit 原生 Liquid Glass，较早版本使用系统磨砂。背景、辅助功能设置和宿主兼容模式都会影响实际观感。
+
+停用、更新与排查
+
+停用：只给单个 App 加载时，清除它的 Tweak Folder；如果从 Tweaks 根目录全局加载，就从根目录移出 dylib。然后完全退出并重开目标 App。无需卸载 App。
+
+更新：先把旧 dylib 从正在加载的文件夹移出，再导入新版，最后重启目标 App。
+
+看不到侧键：确认选了正确的 Tweak Folder、TweakLoader 没被关闭，并且确实重启了 App。出现两个侧键时，先检查有没有同时加载两份 dylib。
+
+能点但没返回：留意是否弹出切换确认。也可以单独测试当前 LiveContainer 能否打开 livecontainer://livecontainer-launch?bundle-name=ui，以区分是返回入口还是侧键的问题。
+
+测试状态
+
+v0.4 已在项目作者的实机环境中确认可正常运行。测试没有覆盖所有设备、系统、LiveContainer 版本和容器 App，因此仍标为预发行。GitHub Actions 已通过手势逻辑测试，并验证了 iOS arm64 构建、架构和 ad hoc 签名。发行页提供 SHA256SUMS.txt 供核对下载文件。
+
+自行构建
+
+可用 GitHub Actions，或在装有 iPhoneOS 26 或更新 SDK 的 Mac 上运行 bash build.sh。输出在 out 目录。
