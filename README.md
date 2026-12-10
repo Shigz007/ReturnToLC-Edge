@@ -1,20 +1,47 @@
-# ReturnToLC Edge v0.2 — 实验版
+# ReturnToLC Edge v0.4
 
-仿 Andarium 的单根贴边胶囊，只用于返回 LiveContainer。
-默认右侧，9×58 pt，距边缘 3 pt，透明触摸区域 28×70 pt。拖动可换边、调整高度，位置保存到当前容器 App 的 UserDefaults（不保证跨 App 同步）。闲置 3 秒后淡到 60%。iOS 26 SDK 编译时支持系统 UIGlassEffect，旧 SDK 则为普通磨砂；宿主兼容性可能影响玻璃效果。外观为独立实现，未复制 Andarium 的 Swift 源码。
+在 LiveContainer 的 App 内显示一个贴边返回键。沿用 v0.2 的单根 9 × 58 pt 胶囊，默认在右侧，高度约 60%。已有的位置设置会继续生效。轻点打开 LiveContainer 主界面，按住拖动可调整高度或换边，松开后的位置保存在当前 App 的偏好设置中。
 
-## Windows 编译（GitHub Actions）
-1. 新建空 GitHub 仓库（可设 Private）。将本目录内所有文件上传至仓库根目录，务必包含 `.github/workflows/build.yml`。推荐使用 GitHub Desktop 将整个目录添加到 GitHub 仓库，避免漏掉隐藏目录。
-2. 仓库 Actions → Build ReturnToLC → Run workflow（如已自动触发 push 构建，可直接打开该次运行）。
-3. 成功后在 Artifacts 下载 ReturnToLC-dylib.zip，解压取得 ReturnToLC.dylib。
+## 和 LiveContainer 原生功能的区别
 
-Mac 可直接执行 `bash build.sh`，需安装带 iOS SDK 的 Xcode。不需要 Theos。
+LiveContainer 本身能处理返回主界面的 URL Scheme。ReturnToLC Edge 是一个非官方插件，只负责在容器 App 内加一颗常驻侧键，点按时调用这个返回入口。它不依赖多任务控制栏，也不要求额外创建快捷指令。上游关于类似需求的讨论见 [LiveContainer #1293](https://github.com/LiveContainer/LiveContainer/discussions/1293)。
 
-## 安装测试
-在 LiveContainer 模块页面创建 ReturnToLC 文件夹，导入 dylib，并给一个非关键测试 App 选择该模块文件夹。确认 TweakLoader 可用、关闭不加载/不注入 TweakLoader 的选项，退出并重新启动 App。单击胶囊返回，拖动不会触发返回。成功后才考虑移至全局模块目录。不要同时加载旧版，不开启 Load Tweaks to LiveContainer Itself。若闪退或挡住交互，关闭模块并重新启动，不需要重装 App 或删除数据。
+## 在 iPhone 或 iPad 上安装
 
-返回使用 LiveContainer 官方公开的 `livecontainer://livecontainer-launch?bundle-name=ui`。普通单 App 模式优先；多任务、不同窗口层级及不同 LC 实例尚未验证。仅胶囊附近的透明命中区接收触摸，窗口不主动抢占 key window；不访问网络、不读取其他 App 文件、不申请额外权限。返回可能触发宿主重启或终止当前 App，未保存的操作请先保存。
+1. 在 [Actions](../../actions/workflows/build.yml) 打开最近一次成功的构建，下载 `ReturnToLC-dylib` 并解压，把 `ReturnToLC.dylib` 存到「文件」。如果已加载旧版，先在 LiveContainer 的 Tweaks 页停用 v0.2、v0.3 的旧副本，检查全局和 App 专用文件夹。
+2. 在主 LiveContainer 中打开「Tweaks／插件」，新建并进入 `ReturnToLC` 文件夹。点「＋」→「Import Tweak」选取 dylib。
+3. 长按要使用侧键的 App，打开设置，在「Tweak Folder」选择刚才的文件夹。彻底退出该 App，然后从 LiveContainer 重新启动。
+4. 轻点胶囊返回。LiveContainer 可能显示切换确认框。移动达到 4 pt 后就只拖动，不会误触返回，即使最后拖回原位。原地按住约 0.45 秒会尝试触发一次震动，松手不会返回。
 
-参考： https://github.com/imxieyi/Kernarium/blob/main/Andarium/Andarium/Shared/SideKeys.swift
+先单 App 测试。确认轻点、长按、拖动、横竖屏和重启后的位置都符合预期，再考虑把新版导入 LiveContainer 的 Tweaks 根目录。要回退时，在 Tweaks 里移除新版或取消 App 的对应 Tweak Folder，然后重启 App。
 
-状态：源码及构建流程已准备；尚未经过 Apple SDK 编译或 iOS 实机测试。
+## 材质和交互
+
+iOS / iPadOS 26 起，使用 UIKit 的 `UIGlassEffectStyleRegular`、交互属性及系统胶囊圆角。玻璃和 App 内容在同一个窗口内合成。表面去掉了 v0.2 的 90% 白色填充。玻璃外沿保留半点细线，闲置约三秒后细线淡出。玻璃材质本身保持完整，实际明暗随其下方的内容和系统设置变化。侧键在运行时按系统版本创建原生玻璃，插件无需用目标 App 的 SDK 重新编译。玻璃仍由当前宿主的 UIKit 合成，宿主兼容行为也可能影响呈现。可以把按钮移到照片或彩色列表上查看折射。
+
+可见胶囊外还有 28 × 70 pt 的触摸范围。按下时胶囊增宽 20%、缩短 6%，松手时叠加约 0.36 秒的弹性回位。拖动使用更精细的触点坐标，扣除起步阈值后直接跟手移动。松手时用更高阻尼的弹簧吸边。拖动被系统取消时恢复上次保存的位置。开启「减弱动态效果」时，插件关闭自定义形变与弹簧。iOS 15 至 18 使用系统磨砂材质。
+
+Andarium 的收起态有两根侧键，展开态使用交互式玻璃。此版本保留 ReturnToLC 的单键操作，用于返回主 LiveContainer。不同 App 的背景、系统辅助功能及宿主的显示兼容模式都会影响观感。参考 [Andarium 侧键源码](https://github.com/imxieyi/Kernarium/blob/main/Andarium/Andarium/Shared/SideKeys.swift) 和 [Apple 的 UIKit 玻璃交互演示](https://developer.apple.com/videos/play/wwdc2025/284/?time=1383)。
+
+## 排查
+
+- **按钮未出现**。确认 App 已完全退出重开，选中了包含 dylib 的文件夹，并允许加载 TweakLoader。
+- **提示 Invalid Signature**。在 Tweaks 页点「Sign」重新签名，然后重启目标 App。
+- **出现两个按钮**。检查全局 Tweaks 与 App 专用文件夹是否同时启用了旧版本。
+- **玻璃看起来很平**。先用有明显色块和细节的背景观察。开启「降低透明度」时，系统会调整玻璃的呈现。
+- **按钮能按，但没有切回主界面**。在「快捷指令」中用「打开 URL」单独测试 `livecontainer://livecontainer-launch?bundle-name=ui`。如果两处都失败，可据此排查当前 LiveContainer 实例的 URL 处理。LC2、LC3 及多任务窗口的切换未做实机验证。
+
+[LiveContainer 官方插件指南](https://livecontainer.github.io/docs/guides/tweaks)
+
+## 实机验收
+
+- 轻点一次应返回；原地长按只尝试震动一次，松手仍留在原 App。
+- 按下直接拖动应跟手，松手吸到最近一侧；取消手势不应跳转。
+- 在浅色、深色和有细节的背景下观察玻璃；新旧 SDK 构建的宿主 App 分别试一次。
+- 重启目标 App，确认侧键位置仍保留；未启用插件的 App 不应出现侧键。
+
+## 构建与验证
+
+已有 dylib 可直接导入。自行编译可在装有 iPhoneOS 26 或更新 SDK 的 Mac 上运行 `bash build.sh`，或使用随源码提供的 GitHub Actions 工作流。构建脚本先运行手势判定测试，再生成并验证签名。输出文件为 `out/ReturnToLC.dylib`。
+
+CI 验证手势判定、iOS arm64 构建及 ad hoc 签名，不代表 iPhone / iPad 实机测试。侧键在不同宿主 App 内的玻璃显示、震感和跳转行为仍需要实机确认。

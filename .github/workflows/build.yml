@@ -10,10 +10,25 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build arm64 iOS dylib
+      - name: Select an iOS 26 or newer SDK
+        shell: bash
+        run: |
+          for app in /Applications/Xcode.app /Applications/Xcode_*.app; do
+            dev="$app/Contents/Developer"
+            if version=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) && (( ${version%%.*} >= 26 )); then
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              echo "Selected $app with iOS SDK $version"
+              exit 0
+            fi
+          done
+          echo "No installed Xcode provides iOS SDK 26 or newer." >&2
+          exit 1
+      - name: Test, build and verify the arm64 iOS dylib
         run: bash build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ReturnToLC-dylib
-          path: out/ReturnToLC.dylib
+          path: |
+            out/ReturnToLC.dylib
+            out/SHA256SUMS.txt
           if-no-files-found: error
