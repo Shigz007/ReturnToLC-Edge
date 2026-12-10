@@ -28,23 +28,23 @@ ReturnToLC Edge 是 LiveContainer 的非官方侧边返回插件。加载后，�
 
 ## 侧键怎么用
 
-- **轻点：**向 LiveContainer 发出返回主界面的请求。若出现 LiveContainer 的切换确认，按界面提示继续。
+- **轻点**：向 LiveContainer 发出返回主界面的请求。若出现 LiveContainer 的切换确认，按界面提示继续。
 
-- **原地长按：**约 0.45 秒后尝试震动一次，松手不返回。是否能感到震动取决于设备和系统设置。
+- **原地长按**：约 0.45 秒后尝试震动一次，松手不返回。是否能感到震动取决于设备和系统设置。
 
-- **拖动：**手指移动约 4 pt 后进入拖动，不再触发返回。松手后侧键会吸到最近的一边，位置按容器 App 保存。
+- **拖动**：手指移动约 4 pt 后进入拖动，不再触发返回。松手后侧键会吸到最近的一边，位置按容器 App 保存。
 
-- **外观：**iOS 和 iPadOS 26 及以上请求 UIKit 原生 Liquid Glass，较早版本使用系统磨砂。背景、辅助功能设置和宿主兼容模式都会影响实际观感。
+- **外观**：iOS 和 iPadOS 26 及以上请求 UIKit 原生 Liquid Glass，较早版本使用系统磨砂。背景、辅助功能设置和宿主兼容模式都会影响实际观感。
 
 ## 停用、更新与排查
 
-- **停用：**只给单个 App 加载时，清除它的 Tweak Folder；如果从 Tweaks 根目录全局加载，就从根目录移出 dylib。然后完全退出并重开目标 App。无需卸载 App。
+- **停用**：只给单个 App 加载时，清除它的 Tweak Folder；如果从 Tweaks 根目录全局加载，就从根目录移出 dylib。然后完全退出并重开目标 App。无需卸载 App。
 
-- **更新：**先把旧 dylib 从正在加载的文件夹移出，再导入新版，最后重启目标 App。
+- **更新**：先把旧 dylib 从正在加载的文件夹移出，再导入新版，最后重启目标 App。
 
-- **看不到侧键：**确认选了正确的 Tweak Folder、TweakLoader 没被关闭，并且确实重启了 App。出现两个侧键时，先检查有没有同时加载两份 dylib。
+- **看不到侧键**：确认选了正确的 Tweak Folder、TweakLoader 没被关闭，并且确实重启了 App。出现两个侧键时，先检查有没有同时加载两份 dylib。
 
-- **能点但没返回：**留意是否弹出切换确认。也可以单独测试当前 LiveContainer 能否打开 `livecontainer://livecontainer-launch?bundle-name=ui`，以区分是返回入口还是侧键的问题。
+- **能点但没返回**：留意是否弹出切换确认。也可以单独测试当前 LiveContainer 能否打开 `livecontainer://livecontainer-launch?bundle-name=ui`，以区分是返回入口还是侧键的问题。
 
 ## 测试状态
 
