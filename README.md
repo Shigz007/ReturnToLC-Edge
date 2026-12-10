@@ -55,3 +55,7 @@ v0.4.1 已在项目作者的实机环境中确认可正常运行。测试没有�
 ## 自行构建
 
 可用 GitHub Actions，或在装有 iPhoneOS 26 或更新 SDK 的 Mac 上运行 bash build.sh。输出在 out 目录。
+
+## 开源许可证
+
+ReturnToLC Edge 按 [GNU Affero 通用公共许可证第 3 版（AGPL-3.0）](LICENSE) 发布。
