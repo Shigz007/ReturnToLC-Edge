@@ -53,3 +53,7 @@ v0.4 has been confirmed to run on the project author’s device. It has not been
 ## Build from source
 
 Use GitHub Actions, or run bash build.sh on a Mac with the iPhoneOS 26 SDK or later. Build outputs are in out.
+
+## Acknowledgments
+
+Thanks to OpenAI Codex for assisting with the development of ReturnToLC Edge.
