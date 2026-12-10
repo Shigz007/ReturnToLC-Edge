@@ -53,3 +53,7 @@ v0.4 已在项目作者的实机环境中确认可正常运行。测试没有覆
 ## 自行构建
 
 可用 GitHub Actions，或在装有 iPhoneOS 26 或更新 SDK 的 Mac 上运行 bash build.sh。输出在 out 目录。
+
+## 致谢
+
+感谢 OpenAI Codex 协助开发 ReturnToLC Edge。
