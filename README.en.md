@@ -10,7 +10,7 @@ v0.4.1 fixes the side button appearing on the LiveContainer launcher when the tw
 
 ## Before you start
 
-Make sure the target app already runs in LiveContainer with TweakLoader enabled. Download ReturnToLC-Edge-v0.4.dylib from Assets on the release page and save it to Files. You can ignore the source archives unless you want to build it yourself.
+Make sure the target app already runs in LiveContainer with TweakLoader enabled. Download ReturnToLC-Edge-v0.4.1.dylib from Assets on the release page and save it to Files. You can ignore the source archives unless you want to build it yourself.
 
 [Download v0.4.1](https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4.1)
 
