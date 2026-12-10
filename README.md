@@ -1,4 +1,4 @@
-# ReturnToLC Edge v0.4
+# ReturnToLC Edge v0.4.1
 
 简体中文 | [English](README.en.md)
 
@@ -6,11 +6,13 @@
 
 ReturnToLC Edge 是 LiveContainer 的非官方侧边返回插件。加载后，侧键会出现在指定的容器 App 内。轻点侧键会调用 LiveContainer 自带的返回入口，不用开启多任务模式，也不用创建快捷指令。它不是独立 App 或 IPA，不会在主屏幕或容器外的 App 中显示。
 
+v0.4.1 修复了全局加载时 LiveContainer 主界面也显示侧键的问题。
+
 ## 准备工作
 
 确认目标 App 已能从 LiveContainer 正常打开，并允许 TweakLoader 加载插件。从发行页的 Assets 下载 ReturnToLC-Edge-v0.4.dylib，存到「文件」。Source code 是源码，只试用的话不用下载。
 
-[下载 v0.4](https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4)
+[下载 v0.4.1](https://github.com/Shigz007/ReturnToLC-Edge/releases/tag/v0.4.1)
 
 ## 在 LiveContainer 中加载
 
@@ -48,7 +50,7 @@ ReturnToLC Edge 是 LiveContainer 的非官方侧边返回插件。加载后，�
 
 ## 测试状态
 
-v0.4 已在项目作者的实机环境中确认可正常运行。测试没有覆盖所有设备、系统、LiveContainer 版本和容器 App，因此仍标为预发行。GitHub Actions 已通过手势逻辑测试，并验证了 iOS arm64 构建、架构和 ad hoc 签名。发行页提供 SHA256SUMS.txt 供核对下载文件。
+v0.4.1 已在项目作者的实机环境中确认可正常运行。测试没有覆盖所有设备、系统、LiveContainer 版本和容器 App，因此仍标为预发行。GitHub Actions 已通过手势逻辑测试，并验证了 iOS arm64 构建、架构和 ad hoc 签名。发行页提供 SHA256SUMS.txt 供核对下载文件。
 
 ## 自行构建
 
