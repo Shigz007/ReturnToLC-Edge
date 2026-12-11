@@ -10,7 +10,6 @@ While running an app inside LiveContainer, tap the floating edge button to retur
 
 * **Restored tap after page transitions**: Fixes an issue where the edge button could get covered or become unclickable after switching pages in some container apps. (It may briefly ignore taps during transition animations and work again once the page settles.)
 * **Hold to unlock dragging**: Prevents accidentally dragging the button away. Hold in place for about 0.45s until you feel a haptic tap, then drag without lifting your finger. Tapping to return still works the same.
-* **Same appearance**: Continues to use native Liquid Glass without altering the container app's SDK compatibility settings.
 
 ## Download & Install
 
