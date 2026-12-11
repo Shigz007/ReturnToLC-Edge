@@ -16,7 +16,7 @@
 
 先确认目标 App 能在 LiveContainer 正常打开，且没有禁用 `TweakLoader`。
 
-前往 [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases)，在 v0.4.2 的 **Assets** 里下载 `ReturnToLC-Edge-v0.4.2.dylib` 并存到「文件」（只用插件的话不用下 `Source code`）。
+前往 [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases)，在对应版本的 **Assets** 里下载 `.dylib` 并存到「文件」（只用插件的话不用下 `Source code`）。
 
 1. 打开 LiveContainer 的 **Tweaks**，点 **「＋」→「New Folder」**，新建一个文件夹（例如 `ReturnToLC`）。
 2. 进入这个文件夹，点 **「＋」→「Import Tweak」**，导入下载的 `.dylib`。
