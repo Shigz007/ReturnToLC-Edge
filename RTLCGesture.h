@@ -110,6 +110,12 @@ static inline double RTLCDockY(double fraction, double top, double bottom) {
 }
 typedef struct { double top, left, bottom, right; } RTLCInsets;
 
+// Large camera-side insets are a layout heuristic, not a hardware identifier.
+// Limit the outward shift to the former idle position.
+static inline double RTLCIslandShift(double inset, int cameraSide, bool left) {
+    return cameraSide == (left ? -1 : 1) && inset >= 59 ? 6 : 0;
+}
+
 // cameraSide: -1 physical top is on the left, +1 right, 0 unknown.
 // Use the screen's own safe area as a conservative corner allowance.
 static inline RTLCInsets RTLCLandscapeInsets(RTLCInsets safe, double height,

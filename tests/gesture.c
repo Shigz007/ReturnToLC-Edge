@@ -75,6 +75,13 @@ static void landscape(void) {
     closeTo(a.top + 38, 100);
     closeTo(402 - a.bottom - 38, 302);
     closeTo(874 - a.right - 7.5, 866.5);
+    closeTo(a.left - RTLCIslandShift(a.left, -1, true) + 7.5, 63.5);
+    closeTo(874 - b.right + RTLCIslandShift(b.right, 1, false) - 7.5, 810.5);
+    closeTo(RTLCIslandShift(62, -1, false), 0);
+    closeTo(RTLCIslandShift(62, 1, true), 0);
+    closeTo(RTLCIslandShift(62, 0, true), 0);
+    closeTo(RTLCIslandShift(47, -1, true), 0);
+    closeTo(RTLCIslandShift(59, 1, false), 6);
     RTLCInsets unknown = RTLCLandscapeInsets(phone, 402, 76, 0);
     closeTo(unknown.left, 62);
     closeTo(unknown.right, 62);

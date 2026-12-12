@@ -243,6 +243,20 @@ static BOOL isActiveWindow(UIWindow *window) {
     self.suspended = YES;
     [self resume];
 }
+- (int)landscapeCameraSide {
+    CGRect bounds = self.bounds;
+    if (CGRectGetWidth(bounds) <= CGRectGetHeight(bounds) ||
+        self.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return 0;
+    // Physical screen top is independent of the user's grip and rotation lock.
+    UIScreen *screen = self.window.windowScene.screen;
+    if (!screen) return 0;
+    id<UICoordinateSpace> fixed = screen.fixedCoordinateSpace;
+    CGPoint top = CGPointMake(CGRectGetMidX(fixed.bounds), CGRectGetMinY(fixed.bounds));
+    CGPoint local = [self convertPoint:top fromCoordinateSpace:fixed];
+    if (fabs(local.x - CGRectGetMinX(bounds)) < 1) return -1;
+    if (fabs(local.x - CGRectGetMaxX(bounds)) < 1) return 1;
+    return 0;
+}
 - (CGRect)safeMovementArea {
     UIEdgeInsets insets = self.safeAreaInsets;
     CGRect bounds = self.bounds;
@@ -250,17 +264,11 @@ static BOOL isActiveWindow(UIWindow *window) {
         self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         // UIKit can report the notch inset on both landscape edges. Convert
         // the physical top of the display instead of guessing from device tilt.
-        UIScreen *screen = self.window.windowScene.screen;
-        int camera = 0;
-        if (screen && MAX(insets.left, insets.right) > 0) {
-            id<UICoordinateSpace> fixed = screen.fixedCoordinateSpace;
-            CGPoint top = CGPointMake(CGRectGetMidX(fixed.bounds), CGRectGetMinY(fixed.bounds));
-            CGPoint local = [self convertPoint:top fromCoordinateSpace:fixed];
-            if (fabs(local.x - CGRectGetMinX(bounds)) < 1) camera = -1;
-            else if (fabs(local.x - CGRectGetMaxX(bounds)) < 1) camera = 1;
-        }
+        int camera = [self landscapeCameraSide];
         RTLCInsets margins = {insets.top, insets.left, insets.bottom, insets.right};
         margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), hitHeight, camera);
+        margins.left -= RTLCIslandShift(insets.left, camera, true);
+        margins.right -= RTLCIslandShift(insets.right, camera, false);
         insets = UIEdgeInsetsMake(margins.top, margins.left, margins.bottom, margins.right);
     }
     CGRect area = UIEdgeInsetsInsetRect(bounds, insets);
@@ -343,11 +351,14 @@ static BOOL isActiveWindow(UIWindow *window) {
 - (void)rest {
     if (self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
+    CGFloat inset = self.leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
+    BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], self.leading) > 0;
     [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
-        self.edgeHighlight.alpha = 0.15;
+        self.edgeHighlight.alpha = island ? 0.06 : 0.15;
         // Transform only the visual layer. The center and hit rectangle stay put.
         if (!UIAccessibilityIsReduceMotionEnabled())
-            self.carrier.transform = CGAffineTransformMakeTranslation(self.leading ? -6 : 6, 0);
+            self.carrier.transform = island ? CGAffineTransformMakeScale(5.0 / pillWidth, 1)
+                                            : CGAffineTransformMakeTranslation(self.leading ? -6 : 6, 0);
     } completion:nil];
 }
 - (void)pressIn {
