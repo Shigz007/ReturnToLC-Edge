@@ -356,9 +356,10 @@ static BOOL isActiveWindow(UIWindow *window) {
     [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
         self.edgeHighlight.alpha = island ? 0.06 : 0.15;
         // Transform only the visual layer. The center and hit rectangle stay put.
-        if (!UIAccessibilityIsReduceMotionEnabled())
-            self.carrier.transform = island ? CGAffineTransformMakeScale(5.0 / pillWidth, 1)
-                                            : CGAffineTransformMakeTranslation(self.leading ? -6 : 6, 0);
+        if (!UIAccessibilityIsReduceMotionEnabled()) {
+            CGFloat offset = island ? 3 : 6;
+            self.carrier.transform = CGAffineTransformMakeTranslation(self.leading ? -offset : offset, 0);
+        }
     } completion:nil];
 }
 - (void)pressIn {
