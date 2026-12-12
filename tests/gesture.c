@@ -64,7 +64,37 @@ static void motion(void) {
         closeTo(RTLCProjected(0, i, 400, true), -RTLCProjected(0, -i, 400, true));
     }
 }
+static void landscape(void) {
+    RTLCInsets phone = {0, 62, 21, 62};
+    RTLCInsets a = RTLCLandscapeInsets(phone, 402, 76, -1);
+    RTLCInsets b = RTLCLandscapeInsets(phone, 402, 76, 1);
+    closeTo(a.left, 62);
+    closeTo(a.right, 0);
+    closeTo(a.left, b.right);
+    closeTo(a.right, b.left);
+    closeTo(a.top + 38, 100);
+    closeTo(402 - a.bottom - 38, 302);
+    closeTo(874 - a.right - 7.5, 866.5);
+    RTLCInsets unknown = RTLCLandscapeInsets(phone, 402, 76, 0);
+    closeTo(unknown.left, 62);
+    closeTo(unknown.right, 62);
+    RTLCInsets flat = {0, 0, 0, 0};
+    RTLCInsets band = RTLCLandscapeInsets(flat, 375, 76, 1);
+    closeTo(band.top, 30);
+    closeTo(band.bottom, 41.25);
+    for (int h = 320; h <= 480; ++h) {
+        RTLCInsets m = RTLCLandscapeInsets(phone, h, 76, 1);
+        assert(m.top >= 0.08*h && m.bottom >= 0.11*h);
+        assert(m.top + m.bottom + 76 < h);
+        for (int f = 0; f <= 100; ++f) {
+            double span = h - m.top - m.bottom - 76;
+            double center = m.top + 38 + span * (f / 100.0);
+            closeTo((center - m.top - 38) / span, f / 100.0);
+        }
+    }
+}
 int main(void) {
+    landscape();
     tapAndHold();
     motion();
     puts("Gesture, release, velocity, spring, stretch and edge tests passed.");

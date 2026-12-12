@@ -240,18 +240,36 @@ static BOOL isActiveWindow(UIWindow *window) {
     [self resume];
 }
 - (CGRect)safeMovementArea {
-    CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
+    UIEdgeInsets insets = self.safeAreaInsets;
+    CGRect bounds = self.bounds;
+    if (CGRectGetWidth(bounds) > CGRectGetHeight(bounds) &&
+        self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        // UIKit can report the notch inset on both landscape edges. Convert
+        // the physical top of the display instead of guessing from device tilt.
+        UIScreen *screen = self.window.windowScene.screen;
+        int camera = 0;
+        if (screen && MAX(insets.left, insets.right) > 0) {
+            id<UICoordinateSpace> fixed = screen.fixedCoordinateSpace;
+            CGPoint top = CGPointMake(CGRectGetMidX(fixed.bounds), CGRectGetMinY(fixed.bounds));
+            CGPoint local = [self convertPoint:top fromCoordinateSpace:fixed];
+            if (fabs(local.x - CGRectGetMinX(bounds)) < 1) camera = -1;
+            else if (fabs(local.x - CGRectGetMaxX(bounds)) < 1) camera = 1;
+        }
+        RTLCInsets margins = {insets.top, insets.left, insets.bottom, insets.right};
+        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), hitHeight, camera);
+        insets = UIEdgeInsetsMake(margins.top, margins.left, margins.bottom, margins.right);
+    }
+    CGRect area = UIEdgeInsetsInsetRect(bounds, insets);
     CGFloat insetX = MIN(edgeGap + pillWidth / 2, MAX(0, area.size.width / 2));
     CGFloat insetY = MIN(hitHeight / 2, MAX(0, area.size.height / 2));
     return CGRectInset(area, insetX, insetY);
 }
-- (CGRect)movementArea {
-    CGRect safe = [self safeMovementArea];
+- (CGRect)movementAreaForSafeArea:(CGRect)safe {
     CGRect bounds = self.bounds;
     CGFloat height = CGRectGetHeight(bounds);
     if (height <= CGRectGetWidth(bounds) || CGRectIsEmpty(safe)) return safe;
 
-    // Portrait: keep the entire touch target inside the central 8%–89% band.
+    // Landscape already accounts for the same band in RTLCLandscapeInsets.
     CGFloat halfHit = hitHeight / 2;
     CGFloat lo = MAX(CGRectGetMinY(safe), CGRectGetMinY(bounds) + 0.08 * height + halfHit);
     CGFloat hi = MIN(CGRectGetMaxY(safe), CGRectGetMinY(bounds) + 0.89 * height - halfHit);
@@ -259,7 +277,7 @@ static BOOL isActiveWindow(UIWindow *window) {
     return CGRectMake(CGRectGetMinX(safe), lo, CGRectGetWidth(safe), hi - lo);
 }
 - (CGPoint)parkedCenter {
-    CGRect safe = [self safeMovementArea], area = [self movementArea];
+    CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
     CGFloat y = CGRectGetMinY(safe) + self.fraction * CGRectGetHeight(safe);
     return CGPointMake(self.leading ? CGRectGetMinX(area) : CGRectGetMaxX(area),
                        bounded(y, CGRectGetMinY(area), CGRectGetMaxY(area)));
@@ -374,10 +392,10 @@ static BOOL isActiveWindow(UIWindow *window) {
     } completion:nil];
 }
 - (void)dock:(CGPoint)v {
-    CGRect safe = [self safeMovementArea], area = [self movementArea];
+    CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
     CGPoint p = self.carrier.center;
     double projectedX = RTLCProjected(p.x, v.x, CGRectGetWidth(safe), true);
-    self.leading = projectedX < CGRectGetMidX(safe);
+    self.leading = projectedX < CGRectGetMidX(self.bounds);
     if (CGRectGetHeight(safe) > 0) {
         double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
         y = bounded(y, CGRectGetMinY(area), CGRectGetMaxY(area));

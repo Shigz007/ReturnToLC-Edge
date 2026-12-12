@@ -99,4 +99,22 @@ static inline RTLCStretch RTLCDragStretch(double vx, double vy) {
                      1.03 + amount * (0.09 - 0.18 * h)};
     return s;
 }
+typedef struct { double top, left, bottom, right; } RTLCInsets;
+
+// cameraSide: -1 physical top is on the left, +1 right, 0 unknown.
+// Use the screen's own safe area as a conservative corner allowance.
+static inline RTLCInsets RTLCLandscapeInsets(RTLCInsets safe, double height,
+                                            double targetHeight, int cameraSide) {
+    double side = fmax(safe.left, safe.right);
+    double available = fmax(0, (height - targetHeight) / 2);
+    double corner = fmin(available, side);
+    safe.top = fmax(safe.top, fmax(corner, fmin(available, 0.08 * height)));
+    safe.bottom = fmax(safe.bottom, fmax(corner, fmin(available, 0.11 * height)));
+    // Keep asymmetric host margins and both insets if orientation is unknown.
+    if (side > 0 && fabs(safe.left - safe.right) < 1) {
+        if (cameraSide < 0) safe.right = 0;
+        if (cameraSide > 0) safe.left = 0;
+    }
+    return safe;
+}
 #endif
