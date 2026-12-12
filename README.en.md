@@ -8,9 +8,10 @@ While running an app inside LiveContainer, tap the floating edge button to retur
 
 ## 0.5.0 preview
 
-Hold for 0.35 seconds with up to 10 pt of finger motion. The drag starts from the unlock point with a 1.5 pt dead zone. A flick can switch sides. Pause before releasing for nearest-edge docking. The button retracts after three seconds while retaining its 32 × 76 pt target.
-
-The Actions artifact contains the default build and a variant in `no-hook/` that leaves UIWindow untouched. Install just one. The default checks normal hits first and recovers missed taps beneath overlapping siblings. The alternative may miss taps after a page transition. Build it with `RTLC_WINDOW_FALLBACK=0 bash build.sh`.
+* **Smoother hold & drag**: Hold-to-drag shortened to `0.35s` with better tolerance for slight finger movement. Added elastic stretching and edge resistance—drag slowly to dock at the nearest edge, or flick horizontally to switch sides (quick tap unchanged).
+* **Auto idle retraction**: Partially tucks toward the screen edge after `3 seconds` of inactivity to reduce obstruction while keeping its full touch target.
+* **Landscape & Reduce Motion support**: Automatically avoids the Dynamic Island and rounded corners, preserves relative height across rotations (fixing 180° flip delays), and disables inertia, elastic stretching, and idle movement when **Reduce Motion** is enabled.
+* **Stability improvements**: Refined touch handling after page transitions, background recovery, repeated taps, and failed return requests.
 
 ## Download & Install
 
