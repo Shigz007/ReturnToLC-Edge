@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <math.h>
+#import <dlfcn.h>
 #import "RTLCGesture.h"
 
 // LiveContainer exposes its guest state through these NSUserDefaults methods.
@@ -20,12 +21,26 @@ static BOOL RTLCIsGuestApp(void) {
     return NO;
 }
 
+// Only select shadow styling; never change the effective SDK or glass effect.
+static BOOL RTLCUsesGlassShadowStyling(void) {
+    if (@available(iOS 26.0, *)) {
+        typedef uint32_t (*SDKVersionFn)(void);
+        SDKVersionFn programSDK = (SDKVersionFn)dlsym(RTLD_DEFAULT, "dyld_get_program_sdk_version");
+        uint32_t major = programSDK ? programSDK() >> 16 : 0;
+        if (major && major < 26) return NO;
+        if (major < 27 && [[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIDesignRequiresCompatibility"] boolValue])
+            return NO;
+        return YES;
+    }
+    return NO;
+}
+
 static NSString *const RTLCSideKey = @"ReturnToLC.edge.left";
 static NSString *const RTLCHeightKey = @"ReturnToLC.edge.fraction";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
 
 static const CGFloat pillWidth = 9, pillHeight = 58, edgeGap = 3;
-static const CGFloat hitWidth = 28, hitHeight = 70;
+static const CGFloat hitWidth = 32, hitHeight = 76;
 static const UIViewAnimationOptions animationOptions =
     UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
 
@@ -37,14 +52,14 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
 // so moving the key underneath the finger never changes the measured distance.
 @interface RTLCEdgeTouch : UIGestureRecognizer
 @property(nonatomic, weak) UIView *coordinateView;
-@property(nonatomic) CGPoint origin;
-@property(nonatomic) CGPoint point;
-@property(nonatomic) BOOL moved;
-@property(nonatomic) NSTimeInterval beganAt;
-@property(nonatomic) NSTimeInterval elapsed;
+@property(nonatomic) RTLCGesture input;
+- (BOOL)unlock;
 @end
 
 @implementation RTLCEdgeTouch
+- (BOOL)unlock {
+    return RTLCUnlock(&_input, _input.start + RTLCHoldDuration);
+}
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (self.state != UIGestureRecognizerStatePossible || touches.count != 1) {
         self.state = self.state == UIGestureRecognizerStatePossible
@@ -52,16 +67,13 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
         return;
     }
     UITouch *touch = touches.anyObject;
-    self.beganAt = touch.timestamp;
-    self.origin = [touch preciseLocationInView:self.coordinateView];
-    self.point = self.origin;
+    CGPoint p = [touch preciseLocationInView:self.coordinateView];
+    _input = RTLCBegin(p.x, p.y, touch.timestamp);
     self.state = UIGestureRecognizerStateBegan;
 }
 - (void)recordPoint:(UITouch *)touch {
-    self.point = [touch preciseLocationInView:self.coordinateView];
-    self.elapsed = touch.timestamp - self.beganAt;
-    CGFloat dx = self.point.x - self.origin.x, dy = self.point.y - self.origin.y;
-    self.moved = RTLCTrackDrag(self.moved, dx, dy);
+    CGPoint p = [touch preciseLocationInView:self.coordinateView];
+    RTLCSample(&_input, p.x, p.y, touch.timestamp);
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [self recordPoint:touches.anyObject];
@@ -75,8 +87,14 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     self.state = UIGestureRecognizerStateCancelled;
 }
 - (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
-- (void)reset { [super reset]; self.moved = NO; self.elapsed = 0; }
+
 @end
+
+static BOOL isActiveWindow(UIWindow *window) {
+    if (!window || window.hidden || window.alpha <= 0.01 || !window.userInteractionEnabled) return NO;
+    return window.windowScene ? window.windowScene.activationState == UISceneActivationStateForegroundActive
+                              : UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+}
 
 @interface RTLCEdgeOverlay : UIView <UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIView *carrier;
@@ -88,7 +106,17 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
 @property(nonatomic) BOOL holdFired;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *holdFeedback;
 @property(nonatomic) CGPoint startCenter;
+@property(nonatomic, strong) RTLCEdgeTouch *touch;
+@property(nonatomic) CGRect previousArea;
+@property(nonatomic) BOOL suspended;
+@property(nonatomic) BOOL opening;
+@property(nonatomic) NSUInteger requestID;
+@property(nonatomic, weak) UIAlertController *failureAlert;
 @property(nonatomic) NSTimeInterval nextOpenTime;
+- (void)suspend;
+- (void)resume;
+- (void)cancelInteraction;
+- (void)returnToLC;
 - (void)wake;
 @end
 
@@ -108,11 +136,13 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, pillHeight)];
-    _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
-    _carrier.layer.shadowRadius = 2.5;
-    _carrier.layer.shadowOpacity = 0.22;
-    _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
-                                                            cornerRadius:pillWidth / 2].CGPath;
+    if (!RTLCUsesGlassShadowStyling()) {
+        _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
+        _carrier.layer.shadowRadius = 2.5;
+        _carrier.layer.shadowOpacity = 0.22;
+        _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
+                                                                cornerRadius:pillWidth / 2].CGPath;
+    }
     [self addSubview:_carrier];
 
     if (@available(iOS 26.0, *)) {
@@ -134,8 +164,7 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
         _holdFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
     }
     [_carrier addSubview:_glass];
-    // Idle feedback affects only this narrow contour. Keep UIKit's backdrop
-    // and all of its ancestors fully opaque in alpha throughout the animation.
+    // Fade only the contour. Preserve the glass backdrop during idle retraction.
     _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
     _edgeHighlight.userInteractionEnabled = NO;
     _edgeHighlight.layer.cornerRadius = pillWidth / 2;
@@ -144,12 +173,26 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     [_glass.contentView addSubview:_edgeHighlight];
 
     RTLCEdgeTouch *touch = [[RTLCEdgeTouch alloc] initWithTarget:self action:@selector(onTouch:)];
+    _touch = touch;
     touch.coordinateView = self;
     touch.delegate = self;
     touch.cancelsTouchesInView = NO;
     touch.delaysTouchesBegan = NO;
     touch.delaysTouchesEnded = NO;
     [_glass addGestureRecognizer:touch];
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification,
+           UIApplicationDidEnterBackgroundNotification, UISceneWillDeactivateNotification,
+           UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification]) {
+        [nc addObserver:self selector:@selector(deactivate:) name:name object:nil];
+    }
+    for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification,
+           UIAccessibilityVoiceOverStatusDidChangeNotification,
+           UIAccessibilitySwitchControlStatusDidChangeNotification,
+           UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+           UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
+        [nc addObserver:self selector:@selector(accessibilityChanged:) name:name object:nil];
+    }
     return self;
 }
 
@@ -158,27 +201,77 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     return other.view == self.glass || [other.view isDescendantOfView:self.glass];
 }
 
+- (void)deactivate:(NSNotification *)note {
+    if ([note.object isKindOfClass:UIScene.class] && note.object != self.window.windowScene) return;
+    [self suspend];
+}
+- (void)accessibilityChanged:(NSNotification *)note {
+    if (!self.suspended) { [self cancelInteraction]; [self wake]; }
+}
+- (void)cancelInteraction {
+    self.tracking = NO;
+    self.holdFired = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    self.touch.enabled = NO;
+    self.touch.enabled = !self.suspended;
+    [self.carrier.layer removeAllAnimations];
+    [self.edgeHighlight.layer removeAllAnimations];
+    self.carrier.transform = CGAffineTransformIdentity;
+    self.edgeHighlight.alpha = 1;
+    self.carrier.center = [self parkedCenter];
+}
+- (void)suspend {
+    self.suspended = YES;
+    self.opening = NO;
+    self.requestID++;
+    [self cancelInteraction];
+}
+- (void)resume {
+    if (!self.window || !self.suspended) return;
+    self.suspended = NO;
+    self.touch.enabled = YES;
+    [self setNeedsLayout];
+    [self wake];
+}
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (self.window) [self wake];
-    else {
-        [NSObject cancelPreviousPerformRequestsWithTarget:self];
-        self.tracking = NO;
-    }
+    if (!self.window) { [self suspend]; return; }
+    self.suspended = YES;
+    [self resume];
 }
-- (CGRect)movementArea {
+- (CGRect)safeMovementArea {
     CGRect area = UIEdgeInsetsInsetRect(self.bounds, self.safeAreaInsets);
     CGFloat insetX = MIN(edgeGap + pillWidth / 2, MAX(0, area.size.width / 2));
     CGFloat insetY = MIN(hitHeight / 2, MAX(0, area.size.height / 2));
     return CGRectInset(area, insetX, insetY);
 }
+- (CGRect)movementArea {
+    CGRect safe = [self safeMovementArea];
+    CGRect bounds = self.bounds;
+    CGFloat height = CGRectGetHeight(bounds);
+    if (height <= CGRectGetWidth(bounds) || CGRectIsEmpty(safe)) return safe;
+
+    // Portrait: keep the entire touch target inside the central 8%–89% band.
+    CGFloat halfHit = hitHeight / 2;
+    CGFloat lo = MAX(CGRectGetMinY(safe), CGRectGetMinY(bounds) + 0.08 * height + halfHit);
+    CGFloat hi = MIN(CGRectGetMaxY(safe), CGRectGetMinY(bounds) + 0.89 * height - halfHit);
+    if (lo > hi) return safe;
+    return CGRectMake(CGRectGetMinX(safe), lo, CGRectGetWidth(safe), hi - lo);
+}
 - (CGPoint)parkedCenter {
-    CGRect area = [self movementArea];
+    CGRect safe = [self safeMovementArea], area = [self movementArea];
+    CGFloat y = CGRectGetMinY(safe) + self.fraction * CGRectGetHeight(safe);
     return CGPointMake(self.leading ? CGRectGetMinX(area) : CGRectGetMaxX(area),
-                       CGRectGetMinY(area) + self.fraction * area.size.height);
+                       bounded(y, CGRectGetMinY(area), CGRectGetMaxY(area)));
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    CGRect area = [self safeMovementArea];
+    if (!CGRectEqualToRect(area, self.previousArea)) {
+        self.previousArea = area;
+        [self cancelInteraction];
+        [self wake];
+    }
     if (!self.tracking) self.carrier.center = [self parkedCenter];
     self.carrier.layer.shadowOffset = CGSizeMake(self.leading ? 1 : -1, 0);
 }
@@ -191,7 +284,7 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     return CGRectMake(center.x - offset, center.y - hitHeight / 2, hitWidth, hitHeight);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
+    if (self.failureAlert || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
     CALayer *presentation = self.carrier.layer.presentationLayer;
     CGPoint center = presentation ? presentation.position : self.carrier.center;
     if (!CGRectContainsPoint([self targetAround:center], point)) return nil;
@@ -205,49 +298,104 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
 - (BOOL)accessibilityActivate { [self returnToLC]; return YES; }
 
 - (void)wake {
+    if (self.suspended || !self.window) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rest) object:nil];
     [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:^{
+        if (!self.tracking) self.carrier.transform = CGAffineTransformIdentity;
         self.edgeHighlight.alpha = 1;
     } completion:nil];
     if (!self.tracking) [self performSelector:@selector(rest) withObject:nil afterDelay:3];
 }
 - (void)rest {
-    if (self.tracking || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
+    if (self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
     [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
         self.edgeHighlight.alpha = 0.15;
+        // Transform only the visual layer. The center and hit rectangle stay put.
+        if (!UIAccessibilityIsReduceMotionEnabled())
+            self.carrier.transform = CGAffineTransformMakeTranslation(self.leading ? -6 : 6, 0);
     } completion:nil];
 }
 - (void)pressIn {
     if (UIAccessibilityIsReduceMotionEnabled()) return;
     [UIView animateWithDuration:0.12 delay:0 options:animationOptions | UIViewAnimationOptionCurveEaseOut animations:^{
-        self.carrier.transform = CGAffineTransformMakeScale(1.20, 0.94);
+        self.carrier.transform = CGAffineTransformMakeScale(1.10, 0.97);
     } completion:nil];
+}
+- (void)holdDeadline {
+    if (self.tracking && !self.suspended && [self.touch unlock]) [self fireHoldFeedback];
 }
 - (void)fireHoldFeedback {
     if (!self.tracking || self.holdFired || !self.window) return;
     self.holdFired = YES;
     [self.holdFeedback impactOccurred];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:0.14 delay:0 options:animationOptions animations:^{
+            self.carrier.transform = CGAffineTransformMakeScale(1.18, 1.03);
+        } completion:nil];
+    }
 }
-- (void)settle {
+- (void)settleWithVelocity:(CGPoint)v {
+    CGPoint destination = [self parkedCenter];
+    CGPoint p = self.carrier.center;
+    CGFloat initial = RTLCSpringSpeed(destination.x - p.x, destination.y - p.y, v.x, v.y);
     void (^layout)(void) = ^{
         self.carrier.transform = CGAffineTransformIdentity;
-        self.carrier.center = [self parkedCenter];
+        self.carrier.center = destination;
         self.carrier.layer.shadowOffset = CGSizeMake(self.leading ? 1 : -1, 0);
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:layout];
-    else [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
+    else [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
                              options:animationOptions animations:layout completion:nil];
     [self wake];
 }
+- (void)drag:(RTLCGesture)g {
+    CGRect area = [self safeMovementArea];
+    double dx = g.x - g.anchorX, dy = g.y - g.anchorY;
+    double k = RTLCDragScale(dx, dy);
+    BOOL reduce = UIAccessibilityIsReduceMotionEnabled();
+    CGPoint p = CGPointMake(
+        RTLCRubber(self.startCenter.x + dx*k, CGRectGetMinX(area), CGRectGetMaxX(area), reduce ? 0 : 5),
+        RTLCRubber(self.startCenter.y + dy*k, CGRectGetMinY(area), CGRectGetMaxY(area), reduce ? 0 : 15));
+    [UIView performWithoutAnimation:^{ self.carrier.center = p; }];
+    if (reduce) return;
+    RTLCStretch scale = RTLCDragStretch(g.vx, g.vy);
+    [UIView animateWithDuration:0.075 delay:0 options:animationOptions animations:^{
+        self.carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
+    } completion:nil];
+    // Relax if the finger stops without lifting.
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(relax) object:nil];
+    [self performSelector:@selector(relax) withObject:nil afterDelay:0.09 inModes:@[NSRunLoopCommonModes]];
+}
+- (void)relax {
+    if (!self.tracking || !self.holdFired || UIAccessibilityIsReduceMotionEnabled()) return;
+    [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:^{
+        self.carrier.transform = CGAffineTransformMakeScale(1.18, 1.03);
+    } completion:nil];
+}
+- (void)dock:(CGPoint)v {
+    CGRect safe = [self safeMovementArea], area = [self movementArea];
+    CGPoint p = self.carrier.center;
+    double projectedX = RTLCProjected(p.x, v.x, CGRectGetWidth(safe), true);
+    self.leading = projectedX < CGRectGetMidX(safe);
+    if (CGRectGetHeight(safe) > 0) {
+        double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
+        y = bounded(y, CGRectGetMinY(area), CGRectGetMaxY(area));
+        self.fraction = bounded((y - CGRectGetMinY(safe)) / CGRectGetHeight(safe), 0, 1);
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:self.leading forKey:RTLCSideKey];
+    [defaults setDouble:self.fraction forKey:RTLCHeightKey];
+}
 - (void)onTouch:(RTLCEdgeTouch *)touch {
+    if (self.suspended || !self.window) return;
+    RTLCGesture g = touch.input;
     if (touch.state == UIGestureRecognizerStateBegan) {
         self.tracking = YES;
         self.holdFired = NO;
         [self.holdFeedback prepare];
-        [self performSelector:@selector(fireHoldFeedback) withObject:nil afterDelay:RTLCHoldDuration
+        [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:RTLCHoldDuration
                       inModes:@[NSRunLoopCommonModes]];
-        // Interrupt a previous snap at the position that was actually tapped.
         CALayer *shown = self.carrier.layer.presentationLayer;
         if (shown) {
             CGPoint point = shown.position;
@@ -261,50 +409,61 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     }
     if (!self.tracking) return;
     BOOL ended = touch.state == UIGestureRecognizerStateEnded;
-    if (touch.moved || touch.state != UIGestureRecognizerStateChanged)
-        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(fireHoldFeedback) object:nil];
-    if (RTLCShouldMove(touch.moved, self.holdFired) && (ended || touch.state == UIGestureRecognizerStateChanged)) {
-        CGRect area = [self movementArea];
-        CGFloat dx = touch.point.x - touch.origin.x, dy = touch.point.y - touch.origin.y;
-        CGFloat scale = RTLCDragScale(dx, dy);
-        CGPoint center = CGPointMake(
-            bounded(self.startCenter.x + dx * scale, CGRectGetMinX(area), CGRectGetMaxX(area)),
-            bounded(self.startCenter.y + dy * scale, CGRectGetMinY(area), CGRectGetMaxY(area)));
-        [UIView performWithoutAnimation:^{ self.carrier.center = center; }];
+    BOOL changed = touch.state == UIGestureRecognizerStateChanged;
+    if (g.cancelled || g.unlocked || !changed)
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(holdDeadline) object:nil];
+    if (ended || changed) {
+        if (g.unlocked && !self.holdFired) [self fireHoldFeedback];
+        if (g.dragged) [self drag:g];
     }
-    if (touch.state == UIGestureRecognizerStateChanged) return;
-    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], touch.point);
-    BOOL elapsedHold = touch.elapsed >= RTLCHoldDuration;
-    RTLCReleaseAction action = RTLCClassifyRelease(ended, touch.moved, inside, self.holdFired, elapsedHold);
-    if (action == RTLCReleaseHold) [self fireHoldFeedback];
+    if (changed) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(relax) object:nil];
+    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
+    RTLCReleaseAction action = RTLCRelease(&g, ended, inside);
     self.tracking = NO;
+    CGPoint v = CGPointZero;
     if (action == RTLCReleaseDock) {
-        CGRect area = [self movementArea];
-        self.leading = self.carrier.center.x < CGRectGetMidX(area);
-        if (area.size.height > 0)
-            self.fraction = bounded((self.carrier.center.y - CGRectGetMinY(area)) / area.size.height, 0, 1);
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        [defaults setBool:self.leading forKey:RTLCSideKey];
-        [defaults setDouble:self.fraction forKey:RTLCHeightKey];
+        if (!UIAccessibilityIsReduceMotionEnabled()) v = CGPointMake(g.vx, g.vy);
+        [self dock:v];
     }
-    [self settle];
+    [self settleWithVelocity:v];
     if (action == RTLCReleaseActivate) [self returnToLC];
 }
 - (void)returnToLC {
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (now < self.nextOpenTime || !self.window || !RTLCIsGuestApp()) return;
+    if (self.suspended || self.opening || self.failureAlert || now < self.nextOpenTime ||
+        !self.window || !RTLCIsGuestApp()) return;
+    self.opening = YES;
+    NSUInteger request = ++self.requestID;
+    __weak RTLCEdgeOverlay *weakOverlay = self;
+    // Don't permanently block the control if the system never calls back.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        if (overlay.requestID == request && overlay.opening) {
+            overlay.opening = NO;
+            overlay.requestID++;
+        }
+    });
     self.nextOpenTime = now + 1;
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:RTLCReturnURL] options:@{}
                           completionHandler:^(BOOL accepted) {
-        if (accepted) return;
         dispatch_async(dispatch_get_main_queue(), ^{
-            UIViewController *presenter = self.window.rootViewController;
+            RTLCEdgeOverlay *overlay = weakOverlay;
+            if (!overlay || overlay.requestID != request || overlay.suspended) return;
+            overlay.opening = NO;
+            if (accepted) return;
+            overlay.nextOpenTime = 0;
+            UIWindow *window = overlay.window;
+            if (!isActiveWindow(window) || overlay.failureAlert) return;
+            UIViewController *presenter = window.rootViewController;
             while (presenter.presentedViewController) presenter = presenter.presentedViewController;
-            if (!presenter.viewIfLoaded.window || presenter.isBeingDismissed) return;
+            if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
+                presenter.isBeingPresented || [presenter isKindOfClass:UIAlertController.class]) return;
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法返回 LiveContainer"
                 message:@"当前 App 没能打开 LiveContainer 的返回链接。" preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            overlay.failureAlert = alert;
             [presenter presentViewController:alert animated:YES completion:nil];
         });
     }];
@@ -318,21 +477,28 @@ static BOOL isCandidate(UIWindow *window) {
     return window && !window.hidden && window.alpha > 0.01 && window.rootViewController
         && window.windowLevel == UIWindowLevelNormal;
 }
-// Layer z-order is visual only. Give the overlay first refusal for touches
-// inside its own hit area, preserving the normal window routing everywhere else.
+// Normal view routing comes first. Only recover a missed hit when the host
+// inserted another sibling above our still-visible layer during a transition.
+// Build with -DRTLC_WINDOW_FALLBACK=0 to leave UIWindow completely untouched.
+#ifndef RTLC_WINDOW_FALLBACK
+#define RTLC_WINDOW_FALLBACK 1
+#endif
+#if RTLC_WINDOW_FALLBACK
 static UIView *(*RTLCOriginalWindowHitTest)(UIWindow *, SEL, CGPoint, UIEvent *);
 
 static UIView *RTLCWindowHitTest(UIWindow *window, SEL selector, CGPoint point, UIEvent *event) {
+    UIView *normal = RTLCOriginalWindowHitTest(window, selector, point, event);
+    if (!event || event.type != UIEventTypeTouches || !normal) return normal;
     RTLCEdgeOverlay *overlay = objc_getAssociatedObject(window, &overlayKey);
-    if (overlay && overlay.superview == window && event && event.type == UIEventTypeTouches
-        && isCandidate(window) && window.userInteractionEnabled
-        && (!window.windowScene || window.windowScene.activationState == UISceneActivationStateForegroundActive)
-        && CGRectContainsPoint(window.bounds, point)) {
-        CGPoint local = [overlay convertPoint:point fromView:window];
-        UIView *hit = [overlay hitTest:local withEvent:event];
-        if (hit) return hit;
-    }
-    return RTLCOriginalWindowHitTest(window, selector, point, event);
+    if (!overlay || overlay.superview != window || window.subviews.lastObject == overlay ||
+        [normal isDescendantOfView:overlay] || !isCandidate(window) || !isActiveWindow(window) ||
+        !CGRectContainsPoint(window.bounds, point)) return normal;
+    CGPoint local = [overlay convertPoint:point fromView:window];
+    UIView *hit = [overlay hitTest:local withEvent:event];
+    if (!hit) return normal;
+    UIViewController *top = window.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    return [top isKindOfClass:UIAlertController.class] ? normal : hit;
 }
 
 static void RTLCInstallWindowHitTest(void) {
@@ -343,6 +509,8 @@ static void RTLCInstallWindowHitTest(void) {
     RTLCOriginalWindowHitTest = (UIView *(*)(UIWindow *, SEL, CGPoint, UIEvent *))method_getImplementation(method);
     class_replaceMethod(cls, selector, (IMP)RTLCWindowHitTest, method_getTypeEncoding(method));
 }
+
+#endif
 
 static void refreshWindow(UIWindow *window, BOOL selected) {
     RTLCEdgeOverlay *overlay = objc_getAssociatedObject(window, &overlayKey);
@@ -360,7 +528,8 @@ static void refreshWindow(UIWindow *window, BOOL selected) {
         objc_setAssociatedObject(window, &overlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (overlay.superview != window) [window addSubview:overlay];
-    else [window bringSubviewToFront:overlay];
+    else if (window.subviews.lastObject != overlay) [window bringSubviewToFront:overlay];
+    [overlay resume];
     [overlay setNeedsLayout];
 }
 static void refresh(void) {
@@ -378,7 +547,7 @@ static void refresh(void) {
         }
         for (UIWindow *window in windows) refreshWindow(window, isGuest && window == chosen);
     }
-    if ([app.delegate respondsToSelector:@selector(window)]) {
+    if (app.applicationState == UIApplicationStateActive && [app.delegate respondsToSelector:@selector(window)]) {
         UIWindow *legacyWindow = app.delegate.window;
         if (legacyWindow && !legacyWindow.windowScene) refreshWindow(legacyWindow, isGuest && isCandidate(legacyWindow));
     }
@@ -395,10 +564,12 @@ __attribute__((constructor)) static void RTLCStart(void) {
         // The launcher can load global tweaks too (LCLoadTweaksToSelf).
         // Guest state is populated before TweakLoader runs in a guest process.
         if (!RTLCIsGuestApp()) return;
+#if RTLC_WINDOW_FALLBACK
         RTLCInstallWindowHitTest();
+#endif
         NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
         for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification,
-             UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIWindowDidBecomeKeyNotification]) {
+             UIWindowDidResignKeyNotification, UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIWindowDidBecomeKeyNotification]) {
             [notifications addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                                    usingBlock:^(NSNotification *note) { scheduleRefresh(); }];
         }

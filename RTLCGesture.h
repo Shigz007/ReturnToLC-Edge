@@ -1,39 +1,102 @@
 #ifndef RTLC_GESTURE_H
 #define RTLC_GESTURE_H
-
 #include <math.h>
 #include <stdbool.h>
 
-static const double RTLCDragDistance = 4.0;
-static const double RTLCHoldDuration = 0.45;
+static const double RTLCHoldDuration = 0.35;
+static const double RTLCHoldTolerance = 10.0;
+static const double RTLCDragDistance = 1.5;
+typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCReleaseHold } RTLCReleaseAction;
+typedef struct {
+    double x, y, time, anchorX, anchorY, start;
+    double vx, vy;
+    bool cancelled, unlocked, dragged;
+} RTLCGesture;
 
-static inline bool RTLCTrackDrag(bool alreadyDragged, double dx, double dy) {
-    return alreadyDragged || dx * dx + dy * dy >= RTLCDragDistance * RTLCDragDistance;
+static inline RTLCGesture RTLCBegin(double x, double y, double t) {
+    RTLCGesture g = {0};
+    g.x = g.anchorX = x;
+    g.y = g.anchorY = y;
+    g.time = g.start = t;
+    return g;
 }
 
-// Subtract the slop from the displacement continuously, so crossing the
-// threshold starts movement from zero instead of jumping four points.
+static inline bool RTLCUnlock(RTLCGesture *g, double t) {
+    if (g->cancelled || g->unlocked || t < g->start + RTLCHoldDuration) return false;
+    g->unlocked = true;
+    g->anchorX = g->x;
+    g->anchorY = g->y;
+    g->time = t;
+    return true;
+}
+
+// A touch timestamp can cross the deadline before the main queue runs its timer.
+static inline void RTLCSample(RTLCGesture *g, double x, double y, double t) {
+    if (g->cancelled) return;
+    double deadline = g->start + RTLCHoldDuration;
+    if (t >= deadline) RTLCUnlock(g, deadline);
+    double distance = hypot(x - g->anchorX, y - g->anchorY);
+    if (!g->unlocked) {
+        if (distance > RTLCHoldTolerance) g->cancelled = true;
+    } else {
+        double dt = t - g->time;
+        if (dt >= 0.10) {
+            g->vx = g->vy = 0;
+        } else if (dt > 0.0001) {
+            double weight = 1 - exp(-dt / 0.032);
+            g->vx += weight * ((x - g->x) / dt - g->vx);
+            g->vy += weight * ((y - g->y) / dt - g->vy);
+        }
+        g->dragged = g->dragged || distance > RTLCDragDistance;
+    }
+    g->x = x;
+    g->y = y;
+    g->time = fmax(g->time, t);
+}
+
+static inline RTLCReleaseAction RTLCRelease(const RTLCGesture *g, bool ended, bool inside) {
+    if (!ended || g->cancelled) return RTLCReleaseCancel;
+    if (g->dragged) return RTLCReleaseDock;
+    if (g->unlocked) return RTLCReleaseHold;
+    return inside ? RTLCReleaseActivate : RTLCReleaseCancel;
+}
+
 static inline double RTLCDragScale(double dx, double dy) {
-    double distance = hypot(dx, dy);
-    return distance > RTLCDragDistance ? 1.0 - RTLCDragDistance / distance : 0.0;
+    double d = hypot(dx, dy);
+    return d > RTLCDragDistance ? 1 - RTLCDragDistance / d : 0;
 }
 
-typedef enum {
-    RTLCReleaseCancel,
-    RTLCReleaseActivate,
-    RTLCReleaseDock,
-    RTLCReleaseHold
-} RTLCReleaseAction;
-
-static inline bool RTLCShouldMove(bool moved, bool dragUnlocked) {
-    return moved && dragUnlocked;
+static inline double RTLCClamp(double x, double lo, double hi) {
+    return fmax(lo, fmin(hi, x));
 }
 
-static inline RTLCReleaseAction RTLCClassifyRelease(bool endedNormally, bool moved, bool inside,
-                                                       bool dragUnlocked, bool elapsedHold) {
-    if (!endedNormally) return RTLCReleaseCancel;
-    if (moved) return RTLCShouldMove(moved, dragUnlocked) ? RTLCReleaseDock : RTLCReleaseCancel;
-    if (!inside) return RTLCReleaseCancel;
-    return (dragUnlocked || elapsedHold) ? RTLCReleaseHold : RTLCReleaseActivate;
+// Smooth resistance beyond a boundary. The maximum overshoot is finite.
+static inline double RTLCRubber(double value, double lo, double hi, double limit) {
+    double edge = RTLCClamp(value, lo, hi);
+    double delta = value - edge;
+    return limit > 0 ? edge + delta / (1 + fabs(delta) / limit) : edge;
+}
+
+static inline double RTLCProjected(double p, double v, double span, bool horizontal) {
+    double speed = fabs(v);
+    double speedFloor = horizontal ? 220 : 70;
+    double cap = horizontal ? span * 0.65 : fmin(90, span * 0.16);
+    double extra = fmax(0, speed - speedFloor) * (horizontal ? 0.18 : 0.09);
+    return p + copysign(fmin(cap, extra), v);
+}
+
+static inline double RTLCSpringSpeed(double dx, double dy, double vx, double vy) {
+    double d2 = dx * dx + dy * dy;
+    return d2 < 16 ? 0 : RTLCClamp((dx * vx + dy * vy) / d2, 0, 5);
+}
+
+typedef struct { double x, y; } RTLCStretch;
+static inline RTLCStretch RTLCDragStretch(double vx, double vy) {
+    double v = hypot(vx, vy);
+    double h = v > 0 ? (vx * vx) / (v * v) : 0;
+    double amount = fmin(1, v / 1300);
+    RTLCStretch s = {1.18 + amount * (0.31 * h - 0.24),
+                     1.03 + amount * (0.09 - 0.18 * h)};
+    return s;
 }
 #endif

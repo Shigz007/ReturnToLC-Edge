@@ -2,7 +2,7 @@ name: Build ReturnToLC
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, codex/edge-motion]
 permissions:
   contents: read
 jobs:
@@ -24,11 +24,19 @@ jobs:
           echo "No installed Xcode provides iOS SDK 26 or newer." >&2
           exit 1
       - name: Test, build and verify the arm64 iOS dylib
-        run: bash build.sh
+        run: |
+          RTLC_WINDOW_FALLBACK=0 bash build.sh
+          mkdir -p out/no-hook
+          cp out/ReturnToLC.dylib out/no-hook/ReturnToLC.dylib
+          bash build.sh
+          cd out
+          shasum -a 256 ReturnToLC.dylib no-hook/ReturnToLC.dylib > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ReturnToLC-dylib
           path: |
             out/ReturnToLC.dylib
+            out/no-hook/ReturnToLC.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error

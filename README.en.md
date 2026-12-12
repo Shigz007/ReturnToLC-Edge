@@ -6,10 +6,11 @@ While running an app inside LiveContainer, tap the floating edge button to retur
 
 > Unofficial `.dylib` tweak loaded by LiveContainer, not a standalone app or IPA. It only appears inside container apps where it's loaded—not on the Home Screen, in LiveContainer itself, or in regular apps.
 
-## What's New in v0.4.2
+## 0.5.0 preview
 
-* **Restored tap after page transitions**: Fixes an issue where the edge button could get covered or become unclickable after switching pages in some container apps. (It may briefly ignore taps during transition animations and work again once the page settles.)
-* **Hold to unlock dragging**: Prevents accidentally dragging the button away. Hold in place for about 0.45s until you feel a haptic tap, then drag without lifting your finger. Tapping to return still works the same.
+Hold for 0.35 seconds with up to 10 pt of finger motion. The drag starts from the unlock point with a 1.5 pt dead zone. A flick can switch sides. Pause before releasing for nearest-edge docking. The button retracts after three seconds while retaining its 32 × 76 pt target.
+
+The Actions artifact contains the default build and a variant in `no-hook/` that leaves UIWindow untouched. Install just one. The default checks normal hits first and recovers missed taps beneath overlapping siblings. The alternative may miss taps after a page transition. Build it with `RTLC_WINDOW_FALLBACK=0 bash build.sh`.
 
 ## Download & Install
 
@@ -29,8 +30,8 @@ Go to [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases), d
 ## How to Use
 
 * **Tap**: Requests to return to LiveContainer's main screen. If a switch confirmation prompt appears, follow it to continue.
-* **Hold & drag**: Hold in place for about 0.45s until it vibrates once, then keep holding and drag. It snaps to the nearest screen edge when released, and its position is saved per app.
-* **Hold without dragging**: Releasing without dragging won't trigger a return. Swiping noticeably before the 0.45s hold completes won't move the button or trigger a return either.
+* **Hold & drag**: Hold in place for about 0.35s until it vibrates once, then keep holding and drag. It docks based on position and release velocity, and its position is saved per app.
+* **Hold without dragging**: Releasing without dragging won't trigger a return. Swiping noticeably before the 0.35s hold completes won't move the button or trigger a return either.
 * **Appearance**: Requests UIKit's native Liquid Glass on iOS / iPadOS 26 and later, and falls back to system blur on older versions. If a target app requires **Spoof SDK Version** to run properly, keep that setting enabled.
 
 ## Updating, Disabling & Troubleshooting
@@ -43,7 +44,7 @@ Go to [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases), d
 
 ## Testing & Building
 
-* **Testing status**: Both the page-transition tap fix and hold-to-drag have been tested on the author's device and passed gesture logic tests. Since this hasn't been tested across all devices, OS versions, and container apps, it remains a Pre-release.
+* **Testing status**: Local gesture logic tests passed. Page transitions, return errors, rotation, background recovery, glass and haptics still need device testing. Reduce Motion disables inertia, stretching, spring motion and idle retraction.
 * **Build from source**: Run the GitHub Actions workflow, or run `bash build.sh` on a Mac with the iPhoneOS 26+ SDK installed. Outputs are written to `out`, including the `arm64` `.dylib` and `SHA256SUMS.txt` for verification.
 
 ## License
