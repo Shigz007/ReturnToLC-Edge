@@ -99,6 +99,15 @@ static inline RTLCStretch RTLCDragStretch(double vx, double vy) {
                      1.03 + amount * (0.09 - 0.18 * h)};
     return s;
 }
+// Both endpoints refer to the allowed center of the button, not the window.
+static inline double RTLCDockFraction(double y, double top, double bottom) {
+    return bottom > top ? RTLCClamp((y - top) / (bottom - top), 0, 1) : 0.5;
+}
+static inline double RTLCDockY(double fraction, double top, double bottom) {
+    if (fraction <= 0) return top;
+    if (fraction >= 1) return bottom;
+    return top + fraction * (bottom - top);
+}
 typedef struct { double top, left, bottom, right; } RTLCInsets;
 
 // cameraSide: -1 physical top is on the left, +1 right, 0 unknown.

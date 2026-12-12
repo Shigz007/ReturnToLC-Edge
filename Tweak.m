@@ -36,7 +36,8 @@ static BOOL RTLCUsesGlassShadowStyling(void) {
 }
 
 static NSString *const RTLCSideKey = @"ReturnToLC.edge.left";
-static NSString *const RTLCHeightKey = @"ReturnToLC.edge.fraction";
+static NSString *const RTLCLegacyHeightKey = @"ReturnToLC.edge.fraction";
+static NSString *const RTLCHeightKey = @"ReturnToLC.edge.dockFraction";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
 
 static const CGFloat pillWidth = 9, pillHeight = 58, edgeGap = 3;
@@ -102,6 +103,7 @@ static BOOL isActiveWindow(UIWindow *window) {
 @property(nonatomic, strong) UIView *edgeHighlight;
 @property(nonatomic) BOOL leading;
 @property(nonatomic) CGFloat fraction;
+@property(nonatomic) BOOL legacyHeight;
 @property(nonatomic) BOOL tracking;
 @property(nonatomic) BOOL holdFired;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *holdFeedback;
@@ -132,7 +134,9 @@ static BOOL isActiveWindow(UIWindow *window) {
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     _leading = [defaults boolForKey:RTLCSideKey];
-    double saved = [defaults objectForKey:RTLCHeightKey] ? [defaults doubleForKey:RTLCHeightKey] : 0.6;
+    _legacyHeight = ![defaults objectForKey:RTLCHeightKey] && [defaults objectForKey:RTLCLegacyHeightKey] != nil;
+    NSString *key = _legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey;
+    double saved = [defaults objectForKey:key] ? [defaults doubleForKey:key] : 0.6;
     _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, pillHeight)];
@@ -278,13 +282,25 @@ static BOOL isActiveWindow(UIWindow *window) {
 }
 - (CGPoint)parkedCenter {
     CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
-    CGFloat y = CGRectGetMinY(safe) + self.fraction * CGRectGetHeight(safe);
-    return CGPointMake(self.leading ? CGRectGetMinX(area) : CGRectGetMaxX(area),
-                       bounded(y, CGRectGetMinY(area), CGRectGetMaxY(area)));
+    CGFloat y = RTLCDockY(self.fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
+    return CGPointMake(self.leading ? CGRectGetMinX(area) : CGRectGetMaxX(area), y);
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect area = [self safeMovementArea];
+    // Old builds stored a safe-area ratio. Recover previous portrait endpoints
+    // on a matching layout, without reinterpreting arbitrary landscape values.
+    if (self.legacyHeight && self.window && !self.tracking &&
+        CGRectGetHeight(self.bounds) > CGRectGetWidth(self.bounds)) {
+        CGRect band = [self movementAreaForSafeArea:area];
+        CGFloat oldY = RTLCDockY(self.fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
+        if (CGRectGetHeight(band) > 0 &&
+            (fabs(oldY - CGRectGetMinY(band)) < 0.5 || fabs(oldY - CGRectGetMaxY(band)) < 0.5)) {
+            self.fraction = oldY < CGRectGetMidY(band) ? 0 : 1;
+            self.legacyHeight = NO;
+            [NSUserDefaults.standardUserDefaults setDouble:self.fraction forKey:RTLCHeightKey];
+        }
+    }
     if (!CGRectEqualToRect(area, self.previousArea)) {
         self.previousArea = area;
         [self cancelInteraction];
@@ -396,14 +412,14 @@ static BOOL isActiveWindow(UIWindow *window) {
     CGPoint p = self.carrier.center;
     double projectedX = RTLCProjected(p.x, v.x, CGRectGetWidth(safe), true);
     self.leading = projectedX < CGRectGetMidX(self.bounds);
-    if (CGRectGetHeight(safe) > 0) {
+    if (CGRectGetHeight(area) > 0) {
         double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
-        y = bounded(y, CGRectGetMinY(area), CGRectGetMaxY(area));
-        self.fraction = bounded((y - CGRectGetMinY(safe)) / CGRectGetHeight(safe), 0, 1);
+        self.fraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
+        self.legacyHeight = NO;
+        [NSUserDefaults.standardUserDefaults setDouble:self.fraction forKey:RTLCHeightKey];
     }
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:self.leading forKey:RTLCSideKey];
-    [defaults setDouble:self.fraction forKey:RTLCHeightKey];
 }
 - (void)onTouch:(RTLCEdgeTouch *)touch {
     if (self.suspended || !self.window) return;

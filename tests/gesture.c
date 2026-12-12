@@ -87,9 +87,15 @@ static void landscape(void) {
         assert(m.top >= 0.08*h && m.bottom >= 0.11*h);
         assert(m.top + m.bottom + 76 < h);
         for (int f = 0; f <= 100; ++f) {
-            double span = h - m.top - m.bottom - 76;
-            double center = m.top + 38 + span * (f / 100.0);
-            closeTo((center - m.top - 38) / span, f / 100.0);
+            double lo = m.top + 38, hi = h - m.bottom - 38;
+            double pt = 874 * 0.08 + 38, pb = 874 * 0.89 - 38;
+            double y = pt + (pb - pt) * (f / 100.0);
+            double saved = RTLCDockFraction(y, pt, pb);
+            double rotated = RTLCDockY(saved, lo, hi);
+            closeTo(rotated, lo + (hi - lo) * (f / 100.0));
+            closeTo(RTLCDockY(RTLCDockFraction(rotated, lo, hi), pt, pb), y);
+            closeTo(RTLCDockY(RTLCDockFraction(pb + 40, pt, pb), lo, hi), hi);
+            closeTo(RTLCDockY(RTLCDockFraction(pt - 40, pt, pb), lo, hi), lo);
         }
     }
 }
