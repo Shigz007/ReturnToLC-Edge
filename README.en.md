@@ -45,7 +45,7 @@ Go to [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases), d
 
 ## Testing & Building
 
-* **Testing status**: Local gesture logic tests passed. Page transitions, return errors, rotation, background recovery, glass and haptics still need device testing. Reduce Motion disables inertia, stretching, spring motion and idle retraction.
+* **Testing status**: Local gesture logic tests passed, and the default v0.5.0 build was tested on the author's device. It remains a pre-release because not all devices, OS versions, and container apps have been tested. Reduce Motion disables inertia, stretching, spring motion and idle retraction.
 * **Build from source**: Run the GitHub Actions workflow, or run `bash build.sh` on a Mac with the iPhoneOS 26+ SDK installed. Outputs are written to `out`, including the `arm64` `.dylib` and `SHA256SUMS.txt` for verification.
 
 ## License
