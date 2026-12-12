@@ -97,7 +97,11 @@ static BOOL isActiveWindow(UIWindow *window) {
                               : UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 
+static char RTLCGeometryContext;
 @interface RTLCEdgeOverlay : UIView <UIGestureRecognizerDelegate>
+@property(nonatomic, weak) UIWindowScene *observedScene;
+@property(nonatomic) BOOL observingDevice;
+@property(nonatomic) NSUInteger geometryGeneration;
 @property(nonatomic, strong) UIView *carrier;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic, strong) UIView *edgeHighlight;
@@ -237,9 +241,63 @@ static BOOL isActiveWindow(UIWindow *window) {
     [self setNeedsLayout];
     [self wake];
 }
+- (void)checkRotation {
+    if (!self.window || self.suspended) return;
+    // A 180-degree flip can leave bounds and safeAreaInsets unchanged.
+    // Re-evaluate the fixed-screen transform now and after UIKit settles.
+    NSUInteger generation = ++self.geometryGeneration;
+    __weak RTLCEdgeOverlay *weakOverlay = self;
+    void (^refreshPosition)(void) = ^{
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        if (!overlay.window || overlay.suspended || overlay.geometryGeneration != generation) return;
+        if (!CGRectEqualToRect(overlay.previousArea, [overlay safeMovementArea])) {
+            [overlay setNeedsLayout];
+            [overlay layoutIfNeeded];
+        }
+    };
+    dispatch_async(dispatch_get_main_queue(), refreshPosition);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), refreshPosition);
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change context:(void *)context {
+    if (context == &RTLCGeometryContext) {
+        [self checkRotation];
+        return;
+    }
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+- (void)deviceOrientationChanged:(NSNotification *)note {
+    [self checkRotation];
+}
+- (void)stopRotationUpdates {
+    self.geometryGeneration++;
+    [self.observedScene removeObserver:self forKeyPath:@"effectiveGeometry" context:&RTLCGeometryContext];
+    self.observedScene = nil;
+    if (self.observingDevice) {
+        [NSNotificationCenter.defaultCenter removeObserver:self name:UIDeviceOrientationDidChangeNotification object:nil];
+        [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
+        self.observingDevice = NO;
+    }
+}
+- (void)dealloc {
+    [self stopRotationUpdates];
+}
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    [self stopRotationUpdates];
     if (!self.window) { [self suspend]; return; }
+    if (@available(iOS 26.0, *)) {
+        self.observedScene = self.window.windowScene;
+        [self.observedScene addObserver:self forKeyPath:@"effectiveGeometry"
+                               options:0 context:&RTLCGeometryContext];
+    }
+    if (!self.observedScene) {
+        self.observingDevice = YES;
+        [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceOrientationChanged:)
+                                                  name:UIDeviceOrientationDidChangeNotification object:nil];
+    }
     self.suspended = YES;
     [self resume];
 }
