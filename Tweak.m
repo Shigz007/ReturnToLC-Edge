@@ -111,6 +111,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL tracking;
 @property(nonatomic) BOOL holdFired;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *holdFeedback;
+@property(nonatomic, strong) UIImpactFeedbackGenerator *tapFeedback;
 @property(nonatomic) CGPoint startCenter;
 @property(nonatomic, strong) RTLCEdgeTouch *touch;
 @property(nonatomic) CGRect previousArea;
@@ -171,6 +172,7 @@ static char RTLCGeometryContext;
     } else {
         _holdFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
     }
+    _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [_carrier addSubview:_glass];
     // Fade only the contour. Preserve the glass backdrop during idle retraction.
     _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
@@ -189,8 +191,13 @@ static char RTLCGeometryContext;
     touch.delaysTouchesEnded = NO;
     [_glass addGestureRecognizer:touch];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    // Transient interruptions (Control Center, banners, system alerts) only cancel
+    // the current interaction; leaving the foreground suspends the control.
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification,
-           UIApplicationDidEnterBackgroundNotification, UISceneWillDeactivateNotification,
+           UISceneWillDeactivateNotification]) {
+        [nc addObserver:self selector:@selector(interrupt:) name:name object:nil];
+    }
+    for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification,
            UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification]) {
         [nc addObserver:self selector:@selector(deactivate:) name:name object:nil];
     }
@@ -209,9 +216,14 @@ static char RTLCGeometryContext;
     return other.view == self.glass || [other.view isDescendantOfView:self.glass];
 }
 
+- (BOOL)concernsMe:(NSNotification *)note {
+    return ![note.object isKindOfClass:UIScene.class] || note.object == self.window.windowScene;
+}
+- (void)interrupt:(NSNotification *)note {
+    if ([self concernsMe:note] && !self.suspended) [self cancelInteraction];
+}
 - (void)deactivate:(NSNotification *)note {
-    if ([note.object isKindOfClass:UIScene.class] && note.object != self.window.windowScene) return;
-    [self suspend];
+    if ([self concernsMe:note]) [self suspend];
 }
 - (void)accessibilityChanged:(NSNotification *)note {
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
@@ -287,7 +299,9 @@ static char RTLCGeometryContext;
     [super didMoveToWindow];
     [self stopRotationUpdates];
     if (!self.window) { [self suspend]; return; }
-    if (@available(iOS 26.0, *)) {
+    // effectiveGeometry is KVO-observable since iOS 16; device notifications
+    // and the delayed re-check in checkRotation remain as a fallback.
+    if (@available(iOS 16.0, *)) {
         self.observedScene = self.window.windowScene;
         [self.observedScene addObserver:self forKeyPath:@"effectiveGeometry"
                                options:0 context:&RTLCGeometryContext];
@@ -461,12 +475,13 @@ static char RTLCGeometryContext;
     CGPoint p = CGPointMake(
         RTLCRubber(self.startCenter.x + dx*k, CGRectGetMinX(area), CGRectGetMaxX(area), reduce ? 0 : 5),
         RTLCRubber(self.startCenter.y + dy*k, CGRectGetMinY(area), CGRectGetMaxY(area), reduce ? 0 : 15));
-    [UIView performWithoutAnimation:^{ self.carrier.center = p; }];
-    if (reduce) return;
     RTLCStretch scale = RTLCDragStretch(g.vx, g.vy);
-    [UIView animateWithDuration:0.075 delay:0 options:animationOptions animations:^{
-        self.carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
-    } completion:nil];
+    // Follow the finger directly; per-move animations pile up on ProMotion displays.
+    [UIView performWithoutAnimation:^{
+        self.carrier.center = p;
+        if (!reduce) self.carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
+    }];
+    if (reduce) return;
     // Relax if the finger stops without lifting.
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(relax) object:nil];
     [self performSelector:@selector(relax) withObject:nil afterDelay:0.09 inModes:@[NSRunLoopCommonModes]];
@@ -498,6 +513,7 @@ static char RTLCGeometryContext;
         self.tracking = YES;
         self.holdFired = NO;
         [self.holdFeedback prepare];
+        [self.tapFeedback prepare];
         [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:RTLCHoldDuration
                       inModes:@[NSRunLoopCommonModes]];
         CALayer *shown = self.carrier.layer.presentationLayer;
@@ -549,7 +565,7 @@ static char RTLCGeometryContext;
         }
     });
     self.nextOpenTime = now + 1;
-    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    [self.tapFeedback impactOccurred];
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:RTLCReturnURL] options:@{}
                           completionHandler:^(BOOL accepted) {
         dispatch_async(dispatch_get_main_queue(), ^{
