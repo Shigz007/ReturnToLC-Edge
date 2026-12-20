@@ -107,6 +107,8 @@ static char RTLCGeometryContext;
 @property(nonatomic, strong) UIView *edgeHighlight;
 @property(nonatomic) BOOL leading;
 @property(nonatomic) CGFloat fraction;
+@property(nonatomic) int blockedDockSide;
+@property(nonatomic) CGFloat landscapeFraction;
 @property(nonatomic) BOOL legacyHeight;
 @property(nonatomic) BOOL tracking;
 @property(nonatomic) BOOL holdFired;
@@ -125,6 +127,7 @@ static char RTLCGeometryContext;
 - (void)cancelInteraction;
 - (void)returnToLC;
 - (void)wake;
+- (int)currentBlockedDockSide;
 @end
 
 @implementation RTLCEdgeOverlay
@@ -143,6 +146,7 @@ static char RTLCGeometryContext;
     NSString *key = _legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey;
     double saved = [defaults objectForKey:key] ? [defaults doubleForKey:key] : 0.6;
     _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
+    _landscapeFraction = NAN;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, pillHeight)];
     if (!RTLCUsesGlassShadowStyling()) {
@@ -262,7 +266,8 @@ static char RTLCGeometryContext;
     void (^refreshPosition)(void) = ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
         if (!overlay.window || overlay.suspended || overlay.geometryGeneration != generation) return;
-        if (!CGRectEqualToRect(overlay.previousArea, [overlay safeMovementArea])) {
+        if (overlay.blockedDockSide != [overlay currentBlockedDockSide] ||
+            !CGRectEqualToRect(overlay.previousArea, [overlay safeMovementArea])) {
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
         }
@@ -329,6 +334,13 @@ static char RTLCGeometryContext;
     if (fabs(local.x - CGRectGetMaxX(bounds)) < 1) return 1;
     return 0;
 }
+- (int)currentBlockedDockSide {
+    UIEdgeInsets insets = self.safeAreaInsets;
+    return RTLCBlockedDockSide([self landscapeCameraSide], insets.left, insets.right);
+}
+- (BOOL)visibleDockLeading {
+    return RTLCVisibleDockLeading(self.leading, self.blockedDockSide);
+}
 - (CGRect)safeMovementArea {
     UIEdgeInsets insets = self.safeAreaInsets;
     CGRect bounds = self.bounds;
@@ -362,8 +374,10 @@ static char RTLCGeometryContext;
 }
 - (CGPoint)parkedCenter {
     CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
-    CGFloat y = RTLCDockY(self.fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
-    return CGPointMake(self.leading ? CGRectGetMinX(area) : CGRectGetMaxX(area), y);
+    CGFloat fraction = self.blockedDockSide && isfinite(self.landscapeFraction)
+        ? self.landscapeFraction : self.fraction;
+    CGFloat y = RTLCDockY(fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
+    return CGPointMake([self visibleDockLeading] ? CGRectGetMinX(area) : CGRectGetMaxX(area), y);
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -381,20 +395,23 @@ static char RTLCGeometryContext;
             [NSUserDefaults.standardUserDefaults setDouble:self.fraction forKey:RTLCHeightKey];
         }
     }
-    if (!CGRectEqualToRect(area, self.previousArea)) {
+    int blocked = [self currentBlockedDockSide];
+    if (!blocked) self.landscapeFraction = NAN;
+    if (blocked != self.blockedDockSide || !CGRectEqualToRect(area, self.previousArea)) {
+        self.blockedDockSide = blocked;
         self.previousArea = area;
         [self cancelInteraction];
         [self wake];
     }
     if (!self.tracking) self.carrier.center = [self parkedCenter];
-    self.carrier.layer.shadowOffset = CGSizeMake(self.leading ? 1 : -1, 0);
+    self.carrier.layer.shadowOffset = CGSizeMake([self visibleDockLeading] ? 1 : -1, 0);
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
     [self setNeedsLayout];
 }
 - (CGRect)targetAround:(CGPoint)center {
-    CGFloat offset = self.leading ? edgeGap + pillWidth / 2 : hitWidth - edgeGap - pillWidth / 2;
+    CGFloat offset = [self visibleDockLeading] ? edgeGap + pillWidth / 2 : hitWidth - edgeGap - pillWidth / 2;
     return CGRectMake(center.x - offset, center.y - hitHeight / 2, hitWidth, hitHeight);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
@@ -423,14 +440,15 @@ static char RTLCGeometryContext;
 - (void)rest {
     if (self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
-    CGFloat inset = self.leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
-    BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], self.leading) > 0;
+    BOOL leading = [self visibleDockLeading];
+    CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
+    BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], leading) > 0;
     [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
         self.edgeHighlight.alpha = island ? 0.06 : 0.15;
         // Transform only the visual layer. The center and hit rectangle stay put.
         if (!UIAccessibilityIsReduceMotionEnabled()) {
             CGFloat offset = island ? 3 : 6;
-            self.carrier.transform = CGAffineTransformMakeTranslation(self.leading ? -offset : offset, 0);
+            self.carrier.transform = CGAffineTransformMakeTranslation(leading ? -offset : offset, 0);
         }
     } completion:nil];
 }
@@ -460,7 +478,7 @@ static char RTLCGeometryContext;
     void (^layout)(void) = ^{
         self.carrier.transform = CGAffineTransformIdentity;
         self.carrier.center = destination;
-        self.carrier.layer.shadowOffset = CGSizeMake(self.leading ? 1 : -1, 0);
+        self.carrier.layer.shadowOffset = CGSizeMake([self visibleDockLeading] ? 1 : -1, 0);
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:layout];
     else [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
@@ -495,6 +513,14 @@ static char RTLCGeometryContext;
 - (void)dock:(CGPoint)v {
     CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
     CGPoint p = self.carrier.center;
+    if (self.blockedDockSide) {
+        // Drag freely, but park on the unobstructed edge. Keep portrait defaults intact.
+        if (CGRectGetHeight(area) > 0) {
+            double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
+            self.landscapeFraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
+        }
+        return;
+    }
     double projectedX = RTLCProjected(p.x, v.x, CGRectGetWidth(safe), true);
     self.leading = projectedX < CGRectGetMidX(self.bounds);
     if (CGRectGetHeight(area) > 0) {

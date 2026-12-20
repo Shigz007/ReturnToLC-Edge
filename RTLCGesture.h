@@ -116,6 +116,16 @@ static inline double RTLCIslandShift(double inset, int cameraSide, bool left) {
     return cameraSide == (left ? -1 : 1) && inset >= 59 ? 6 : 0;
 }
 
+// A large inset on the physical camera side is a layout signal, not a model check.
+static inline int RTLCBlockedDockSide(int cameraSide, double left, double right) {
+    if (cameraSide == -1 && RTLCIslandShift(left, cameraSide, true) > 0) return -1;
+    if (cameraSide ==  1 && RTLCIslandShift(right, cameraSide, false) > 0) return 1;
+    return 0;
+}
+static inline bool RTLCVisibleDockLeading(bool savedLeading, int blockedSide) {
+    return blockedSide ? blockedSide > 0 : savedLeading;
+}
+
 // cameraSide: -1 physical top is on the left, +1 right, 0 unknown.
 // Use the screen's own safe area as a conservative corner allowance.
 static inline RTLCInsets RTLCLandscapeInsets(RTLCInsets safe, double height,

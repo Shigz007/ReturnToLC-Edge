@@ -82,6 +82,14 @@ static void landscape(void) {
     closeTo(RTLCIslandShift(62, 0, true), 0);
     closeTo(RTLCIslandShift(47, -1, true), 0);
     closeTo(RTLCIslandShift(59, 1, false), 6);
+    // Both saved sides restore when the camera-side policy is inactive.
+    for (int saved = 0; saved <= 1; ++saved) {
+        assert(!RTLCVisibleDockLeading(saved, RTLCBlockedDockSide(-1, 62, 62)));
+        assert(RTLCVisibleDockLeading(saved, RTLCBlockedDockSide(1, 62, 62)));
+        assert(RTLCVisibleDockLeading(saved, RTLCBlockedDockSide(0, 62, 62)) == saved);
+        assert(RTLCVisibleDockLeading(saved, RTLCBlockedDockSide(-1, 47, 62)) == saved);
+        assert(RTLCVisibleDockLeading(saved, RTLCBlockedDockSide(1, 62, 47)) == saved);
+    }
     RTLCInsets unknown = RTLCLandscapeInsets(phone, 402, 76, 0);
     closeTo(unknown.left, 62);
     closeTo(unknown.right, 62);
