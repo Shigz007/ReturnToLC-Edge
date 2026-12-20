@@ -37,6 +37,37 @@ static void tapAndHold(void) {
     RTLCSample(&g, 20, 0, 100.56);
     closeTo(g.vx, 0);
 }
+static void settingsEntry(void) {
+    RTLCGesture g = RTLCBegin(20, 20, 100);
+    RTLCSample(&g, 20, 20, 100.349);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseActivate);
+    RTLCSample(&g, 20, 20, 100.35);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
+    RTLCSample(&g, 20, 20, 100.799);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
+    RTLCSample(&g, 20, 20, 100.8);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
+    assert(RTLCRelease(&g, false, true) == RTLCReleaseCancel);
+    assert(RTLCRelease(&g, true, false) == RTLCReleaseHold);
+    RTLCSample(&g, 22, 20, 100.85);
+    RTLCSample(&g, 20, 20, 100.90);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
+
+    g = RTLCBegin(20, 20, 0);
+    RTLCSample(&g, 26, 20, 0.20);
+    RTLCSample(&g, 20, 20, 0.30);
+    RTLCSample(&g, 20, 20, 0.80);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
+
+    g = RTLCBegin(20, 20, 0);
+    RTLCSample(&g, 21, 20, 0.80);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
+
+    g = RTLCBegin(20, 20, 0);
+    RTLCSample(&g, 20, 20, 0.35);
+    RTLCSample(&g, 22, 20, 0.41);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
+}
 static void motion(void) {
     closeTo(RTLCDragScale(0, 0), 0);
     closeTo(RTLCDragScale(1.5, 0), 0);
@@ -117,6 +148,7 @@ static void landscape(void) {
 int main(void) {
     landscape();
     tapAndHold();
+    settingsEntry();
     motion();
     puts("Gesture, release, velocity, spring, stretch and edge tests passed.");
     return 0;

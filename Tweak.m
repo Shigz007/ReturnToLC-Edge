@@ -38,6 +38,8 @@ static BOOL RTLCUsesGlassShadowStyling(void) {
 static NSString *const RTLCSideKey = @"ReturnToLC.edge.left";
 static NSString *const RTLCLegacyHeightKey = @"ReturnToLC.edge.fraction";
 static NSString *const RTLCHeightKey = @"ReturnToLC.edge.dockFraction";
+static NSString *const RTLCIdleKey = @"ReturnToLC.edge.idleRetraction";
+static NSString *const RTLCIslandKey = @"ReturnToLC.edge.islandAvoidance";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
 
 static const CGFloat pillWidth = 9, pillHeight = 58, edgeGap = 3;
@@ -97,6 +99,67 @@ static BOOL isActiveWindow(UIWindow *window) {
                               : UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 
+@interface RTLCSettingsController : UITableViewController
+@property(nonatomic) BOOL idleRetraction;
+@property(nonatomic) BOOL islandAvoidance;
+@property(nonatomic, copy) void (^onChange)(BOOL idle, BOOL island);
+@end
+
+@implementation RTLCSettingsController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"侧键设置";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
+}
+- (void)closeSettings {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? 2 : 1;
+}
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return section == 0 ? @"闲置 3 秒后侧键可部分收起。横屏避让开启时，侧键停靠在灵动岛对侧，回到竖屏时恢复原位。" : @"仅恢复上面的开关，不会重置侧键位置。";
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    if (path.section == 0) {
+        BOOL idle = path.row == 0;
+        content.text = idle ? @"闲置收起" : @"横屏避让灵动岛";
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = idle ? self.idleRetraction : self.islandAvoidance;
+        toggle.accessibilityLabel = content.text;
+        [toggle addTarget:self action:idle ? @selector(changeIdle:) : @selector(changeIsland:)
+         forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else {
+        content.text = @"恢复默认设置";
+        content.textProperties.color = UIColor.systemBlueColor;
+        cell.accessibilityTraits |= UIAccessibilityTraitButton;
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+- (void)changeIdle:(UISwitch *)sender {
+    self.idleRetraction = sender.isOn;
+    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance);
+}
+- (void)changeIsland:(UISwitch *)sender {
+    self.islandAvoidance = sender.isOn;
+    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance);
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [tableView deselectRowAtIndexPath:path animated:YES];
+    if (path.section != 1) return;
+    self.idleRetraction = self.islandAvoidance = YES;
+    if (self.onChange) self.onChange(YES, YES);
+    [tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+}
+@end
+
 static char RTLCGeometryContext;
 @interface RTLCEdgeOverlay : UIView <UIGestureRecognizerDelegate>
 @property(nonatomic, weak) UIWindowScene *observedScene;
@@ -109,6 +172,9 @@ static char RTLCGeometryContext;
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) int blockedDockSide;
 @property(nonatomic) CGFloat landscapeFraction;
+@property(nonatomic) BOOL idleRetraction;
+@property(nonatomic) BOOL islandAvoidance;
+@property(nonatomic, weak) UINavigationController *settingsPanel;
 @property(nonatomic) BOOL legacyHeight;
 @property(nonatomic) BOOL tracking;
 @property(nonatomic) BOOL holdFired;
@@ -128,6 +194,7 @@ static char RTLCGeometryContext;
 - (void)returnToLC;
 - (void)wake;
 - (int)currentBlockedDockSide;
+- (BOOL)openSettings;
 @end
 
 @implementation RTLCEdgeOverlay
@@ -138,7 +205,9 @@ static char RTLCGeometryContext;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
     self.accessibilityLabel = @"返回 LiveContainer";
-    self.accessibilityHint = @"轻点返回，长按后拖动可换边或调整高度";
+    self.accessibilityHint = @"轻点返回，长按可拖动或打开侧键设置";
+    self.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc]
+        initWithName:@"侧键设置" target:self selector:@selector(accessSettings:)]];
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     _leading = [defaults boolForKey:RTLCSideKey];
@@ -147,6 +216,8 @@ static char RTLCGeometryContext;
     double saved = [defaults objectForKey:key] ? [defaults doubleForKey:key] : 0.6;
     _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
     _landscapeFraction = NAN;
+    _idleRetraction = [defaults objectForKey:RTLCIdleKey] ? [defaults boolForKey:RTLCIdleKey] : YES;
+    _islandAvoidance = [defaults objectForKey:RTLCIslandKey] ? [defaults boolForKey:RTLCIslandKey] : YES;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, pillHeight)];
     if (!RTLCUsesGlassShadowStyling()) {
@@ -335,6 +406,7 @@ static char RTLCGeometryContext;
     return 0;
 }
 - (int)currentBlockedDockSide {
+    if (!self.islandAvoidance) return 0;
     UIEdgeInsets insets = self.safeAreaInsets;
     return RTLCBlockedDockSide([self landscapeCameraSide], insets.left, insets.right);
 }
@@ -415,7 +487,7 @@ static char RTLCGeometryContext;
     return CGRectMake(center.x - offset, center.y - hitHeight / 2, hitWidth, hitHeight);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self.failureAlert || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
+    if (self.failureAlert || self.settingsPanel || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
     CALayer *presentation = self.carrier.layer.presentationLayer;
     CGPoint center = presentation ? presentation.position : self.carrier.center;
     if (!CGRectContainsPoint([self targetAround:center], point)) return nil;
@@ -426,7 +498,12 @@ static char RTLCGeometryContext;
 - (CGRect)accessibilityFrame {
     return UIAccessibilityConvertFrameToScreenCoordinates([self targetAround:self.carrier.center], self);
 }
-- (BOOL)accessibilityActivate { [self returnToLC]; return YES; }
+- (BOOL)accessibilityActivate {
+    if (self.settingsPanel) return NO;
+    [self returnToLC];
+    return YES;
+}
+- (BOOL)accessSettings:(UIAccessibilityCustomAction *)action { return [self openSettings]; }
 
 - (void)wake {
     if (self.suspended || !self.window) return;
@@ -435,10 +512,10 @@ static char RTLCGeometryContext;
         if (!self.tracking) self.carrier.transform = CGAffineTransformIdentity;
         self.edgeHighlight.alpha = 1;
     } completion:nil];
-    if (!self.tracking) [self performSelector:@selector(rest) withObject:nil afterDelay:3];
+    if (!self.tracking && self.idleRetraction) [self performSelector:@selector(rest) withObject:nil afterDelay:3];
 }
 - (void)rest {
-    if (self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
+    if (!self.idleRetraction || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
     BOOL leading = [self visibleDockLeading];
     CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
@@ -574,10 +651,44 @@ static char RTLCGeometryContext;
     }
     [self settleWithVelocity:v];
     if (action == RTLCReleaseActivate) [self returnToLC];
+    else if (action == RTLCReleaseSettings) [self openSettings];
+}
+- (BOOL)openSettings {
+    UIWindow *window = self.window;
+    if (self.settingsPanel || self.suspended || self.opening || self.failureAlert ||
+        !isActiveWindow(window) || !RTLCIsGuestApp()) return NO;
+    UIViewController *presenter = window.rootViewController;
+    while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+    if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
+        presenter.isBeingPresented || presenter.transitionCoordinator ||
+        [presenter isKindOfClass:UIAlertController.class]) return NO;
+    RTLCSettingsController *panel = [[RTLCSettingsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    panel.idleRetraction = self.idleRetraction;
+    panel.islandAvoidance = self.islandAvoidance;
+    __weak RTLCEdgeOverlay *weakOverlay = self;
+    panel.onChange = ^(BOOL idle, BOOL island) {
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults setBool:idle forKey:RTLCIdleKey];
+        [defaults setBool:island forKey:RTLCIslandKey];
+        overlay.idleRetraction = idle;
+        overlay.islandAvoidance = island;
+        [overlay setNeedsLayout];
+        [overlay layoutIfNeeded];
+        [overlay wake];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
+                                                  [UISheetPresentationControllerDetent largeDetent]];
+    nav.sheetPresentationController.prefersGrabberVisible = YES;
+    self.settingsPanel = nav;
+    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+    return YES;
 }
 - (void)returnToLC {
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (self.suspended || self.opening || self.failureAlert || now < self.nextOpenTime ||
+    if (self.suspended || self.opening || self.failureAlert || self.settingsPanel || now < self.nextOpenTime ||
         !self.window || !RTLCIsGuestApp()) return;
     self.opening = YES;
     NSUInteger request = ++self.requestID;

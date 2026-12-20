@@ -6,17 +6,19 @@
 static const double RTLCHoldDuration = 0.35;
 static const double RTLCHoldTolerance = 10.0;
 static const double RTLCDragDistance = 1.5;
-typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCReleaseHold } RTLCReleaseAction;
+static const double RTLCSettingsDuration = 0.80;
+static const double RTLCSettingsTolerance = 5.0;
+typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCReleaseHold, RTLCReleaseSettings } RTLCReleaseAction;
 typedef struct {
     double x, y, time, anchorX, anchorY, start;
-    double vx, vy;
-    bool cancelled, unlocked, dragged;
+    double vx, vy, originX, originY;
+    bool cancelled, unlocked, dragged, settingsMoved;
 } RTLCGesture;
 
 static inline RTLCGesture RTLCBegin(double x, double y, double t) {
     RTLCGesture g = {0};
-    g.x = g.anchorX = x;
-    g.y = g.anchorY = y;
+    g.x = g.anchorX = g.originX = x;
+    g.y = g.anchorY = g.originY = y;
     g.time = g.start = t;
     return g;
 }
@@ -33,6 +35,8 @@ static inline bool RTLCUnlock(RTLCGesture *g, double t) {
 // A touch timestamp can cross the deadline before the main queue runs its timer.
 static inline void RTLCSample(RTLCGesture *g, double x, double y, double t) {
     if (g->cancelled) return;
+    double sx = x - g->originX, sy = y - g->originY;
+    if (sx*sx + sy*sy > RTLCSettingsTolerance*RTLCSettingsTolerance) g->settingsMoved = true;
     double deadline = g->start + RTLCHoldDuration;
     if (t >= deadline) RTLCUnlock(g, deadline);
     double distance = hypot(x - g->anchorX, y - g->anchorY);
@@ -57,7 +61,11 @@ static inline void RTLCSample(RTLCGesture *g, double x, double y, double t) {
 static inline RTLCReleaseAction RTLCRelease(const RTLCGesture *g, bool ended, bool inside) {
     if (!ended || g->cancelled) return RTLCReleaseCancel;
     if (g->dragged) return RTLCReleaseDock;
-    if (g->unlocked) return RTLCReleaseHold;
+    if (g->unlocked) {
+        if (inside && !g->settingsMoved && g->time >= g->start + RTLCSettingsDuration)
+            return RTLCReleaseSettings;
+        return RTLCReleaseHold;
+    }
     return inside ? RTLCReleaseActivate : RTLCReleaseCancel;
 }
 
