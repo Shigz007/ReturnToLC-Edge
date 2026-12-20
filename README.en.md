@@ -6,12 +6,20 @@ While running an app inside LiveContainer, tap the floating edge button to retur
 
 > Unofficial `.dylib` tweak loaded by LiveContainer, not a standalone app or IPA. It only appears inside container apps where it's loaded—not on the Home Screen, in LiveContainer itself, or in regular apps.
 
-## 0.5.0 preview
+## 0.6.0 preview
 
-* **Smoother hold & drag**: Hold-to-drag shortened to `0.35s` with better tolerance for slight finger movement. Added elastic stretching and edge resistance—drag slowly to dock at the nearest edge, or flick horizontally to switch sides (quick tap unchanged).
-* **Auto idle retraction**: Partially tucks toward the screen edge after `3 seconds` of inactivity to reduce obstruction while keeping its full touch target.
-* **Landscape & Reduce Motion support**: Automatically avoids the Dynamic Island and rounded corners, preserves relative height across rotations (fixing 180° flip delays), and disables inertia, elastic stretching, and idle movement when **Reduce Motion** is enabled.
-* **Stability improvements**: Refined touch handling after page transitions, background recovery, repeated taps, and failed return requests.
+* **Customizable button**: Double-tap to open settings and adjust the button size, active opacity, idle opacity, and idle delay. Settings are saved per app.
+* **Auto fade**: Replaces idle retraction with fading. Touch the screen to restore the button's active opacity. Set idle opacity to 0% to hide it completely while keeping it tappable and draggable.
+* **Hide button in screenshots (experimental)**: Enabled by default and can be disabled in settings.
+
+<p align="center">
+  <img src="docs/screenshots/portrait-en.png" width="260" alt="Portrait settings">
+</p>
+<p align="center">
+  <img src="docs/screenshots/landscape-en.png" width="600" alt="Landscape settings">
+</p>
+
+> The button is on the right edge of the screen but is not visible in these screenshots because screenshot hiding is enabled.
 
 ## Download & Install
 
@@ -30,10 +38,28 @@ Go to [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases), d
 
 ## How to Use
 
-* **Tap**: Requests to return to LiveContainer's main screen. If a switch confirmation prompt appears, follow it to continue.
+* **Tap**: Requests to return to LiveContainer's main screen (after a 0.32s delay to allow for a double-tap). If a switch confirmation prompt appears, follow it to continue.
+* **Double-tap**: Opens the settings panel with live previews. Changes are saved automatically. Restoring defaults resets both the position and appearance for the current app after confirmation.
 * **Hold & drag**: Hold in place for about 0.35s until it vibrates once, then keep holding and drag. It docks based on position and release velocity, and its position is saved per app.
 * **Hold without dragging**: Releasing without dragging won't trigger a return. Swiping noticeably before the 0.35s hold completes won't move the button or trigger a return either.
 * **Appearance**: Requests UIKit's native Liquid Glass on iOS / iPadOS 26 and later, and falls back to system blur on older versions. If a target app requires **Spoof SDK Version** to run properly, keep that setting enabled.
+
+### Button Settings
+
+| Setting | Range | Default |
+| --- | --- | --- |
+| Size | 65–165% | 100% |
+| Active opacity | 10–100% | 100% |
+| Idle opacity | 0–100% | 32% |
+| Idle delay | 0.5–30s | 3s |
+
+The button does not fade when VoiceOver, Switch Control, Reduce Transparency, or Increase Contrast is enabled.
+
+**Hide button in screenshots** uses an unofficial iOS secure rendering mechanism and may not work on all OS versions or apps. Turn it off if screenshots or Liquid Glass look wrong. Screen recording has not been verified. Do not rely on this feature for privacy.
+
+## Why choose ReturnToLC Edge?
+
+Unlike [LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export/tree/lcss-original/LCFloatingMenu), ReturnToLC Edge displays the button within the target app's existing window rather than creating a separate `UIWindow`. This reduces potential interference with window hierarchy, status bar visibility, and screen rotation, helping prevent status bar elements from remaining visible during full-screen landscape playback in certain apps.
 
 ## Updating, Disabling & Troubleshooting
 
@@ -45,9 +71,11 @@ Go to [GitHub Releases](https://github.com/Shigz007/ReturnToLC-Edge/releases), d
 
 ## Testing & Building
 
-* **Testing status**: Local gesture logic tests passed, and the default v0.5.0 build was tested on the author's device. It remains a pre-release because not all devices, OS versions, and container apps have been tested. Reduce Motion disables inertia, stretching, spring motion and idle retraction.
+* **Testing status**: v0.6.0 has been tested on a physical device, including screen rotation and full-screen playback. It remains a pre-release as not all devices, OS versions, and container apps have been tested. Reduce Motion disables stretching and inertia during dragging.
 * **Build from source**: Run the GitHub Actions workflow, or run `bash build.sh` on a Mac with the iPhoneOS 26+ SDK installed. Outputs are written to `out`, including the `arm64` `.dylib` and `SHA256SUMS.txt` for verification.
 
-## License
+## License & Credits
 
 ReturnToLC Edge is licensed under [GNU AGPL-3.0](https://github.com/Shigz007/ReturnToLC-Edge/blob/main/LICENSE).
+
+The opacity and screenshot hiding features were inspired by [LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export/tree/lcss-original/LCFloatingMenu) and [ScreenshotPreventing-iOS](https://github.com/yoxisem544/ScreenshotPreventing-iOS), respectively.

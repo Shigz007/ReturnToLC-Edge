@@ -1,3 +1,4 @@
+#include "../RTLCAppearance.h"
 #include "../RTLCGesture.h"
 #include <assert.h>
 #include <stdio.h>
@@ -107,6 +108,19 @@ static void landscape(void) {
     }
 }
 int main(void) {
+    for (int i = 0; i < 4; ++i) {
+        closeTo(RTLCValue(i, NAN), ranges[i].initial);
+        closeTo(RTLCValue(i, -10), ranges[i].min);
+        closeTo(RTLCValue(i, 100), ranges[i].max);
+        closeTo(RTLCValue(i, ranges[i].initial), ranges[i].initial);
+    }
+    for (int mask = 0; mask < 16; ++mask)
+        assert(RTLCCanFade(mask & 1, mask & 2, mask & 4, mask & 8) == !mask);
+    assert(RTLCTap(false, true) == RTLCWait);
+    assert(RTLCTap(true, true) == RTLCSettings);
+    assert(RTLCTap(true, false) == RTLCNone);
+    assert(RTLCTap(false, false) == RTLCNone);
+    puts("ReturnToLC Edge appearance, fade gates and tap decisions passed.");
     landscape();
     tapAndHold();
     motion();
