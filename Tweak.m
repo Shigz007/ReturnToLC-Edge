@@ -5,6 +5,7 @@
 #import <math.h>
 #import <dlfcn.h>
 #import "RTLCGesture.h"
+#import "RTLCCapture.h"
 
 // LiveContainer exposes its guest state through these NSUserDefaults methods.
 // Check availability at runtime to avoid a hard dependency on its internals.
@@ -40,6 +41,7 @@ static NSString *const RTLCLegacyHeightKey = @"ReturnToLC.edge.fraction";
 static NSString *const RTLCHeightKey = @"ReturnToLC.edge.dockFraction";
 static NSString *const RTLCIdleKey = @"ReturnToLC.edge.idleRetraction";
 static NSString *const RTLCIslandKey = @"ReturnToLC.edge.islandAvoidance";
+static NSString *const RTLCCaptureKey = @"ReturnToLC.edge.experimentalCaptureHiding";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
 
 static const CGFloat pillWidth = 9, pillHeight = 58, edgeGap = 3;
@@ -106,10 +108,25 @@ static BOOL isActiveWindow(UIWindow *window) {
                               : UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 
+typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
+    RTLCCaptureOff, RTLCCaptureUnavailable, RTLCCaptureLayerReady
+};
+
+// This field is only a local drawing host, never an input or a separate window.
+@interface RTLCCaptureField : UITextField
+@end
+
+@implementation RTLCCaptureField
+- (BOOL)canBecomeFirstResponder { return NO; }
+@end
+
 @interface RTLCSettingsController : UITableViewController
 @property(nonatomic) BOOL idleRetraction;
 @property(nonatomic) BOOL islandAvoidance;
-@property(nonatomic, copy) void (^onChange)(BOOL idle, BOOL island);
+@property(nonatomic) BOOL captureRequested;
+@property(nonatomic) RTLCCaptureStatus captureStatus;
+@property(nonatomic, copy) void (^onChange)(BOOL idle, BOOL island, BOOL capture);
+- (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 @end
 
 @implementation RTLCSettingsController
@@ -122,12 +139,22 @@ static BOOL isActiveWindow(UIWindow *window) {
 - (void)closeSettings {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return section == 0 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return section == 0 ? @"闲置 3 秒后侧键可部分收起。横屏避让开启时，侧键停靠在灵动岛对侧，回到竖屏时恢复原位。" : @"仅恢复上面的开关，不会重置侧键位置。";
+    if (section == 0) return @"闲置 3 秒后侧键可部分收起。横屏避让开启时，侧键停靠在灵动岛对侧，回到竖屏时恢复原位。";
+    if (section == 2) return @"仅恢复上面的开关，不会重置侧键位置。";
+    if (self.captureStatus == RTLCCaptureUnavailable) return @"此环境未能挂载实验渲染层，侧键保持正常显示，也可能出现在截图和录屏中。";
+    if (self.captureStatus == RTLCCaptureLayerReady) return @"已启用实验渲染层。实际是否隐藏，请用系统截图或录屏确认。若玻璃外观异常，可立即关掉。";
+    return @"默认关闭。只尝试从截图和录屏中隐藏侧键，不隐藏 App 内容。";
+}
+- (void)updateCaptureStatus:(RTLCCaptureStatus)status {
+    if (self.captureStatus == status) return;
+    self.captureStatus = status;
+    if (self.isViewLoaded) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1]
+                                       withRowAnimation:UITableViewRowAnimationNone];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -142,6 +169,14 @@ static BOOL isActiveWindow(UIWindow *window) {
          forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (path.section == 1) {
+        content.text = @"截屏和录屏隐藏侧键（实验）";
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = self.captureRequested;
+        toggle.accessibilityLabel = content.text;
+        [toggle addTarget:self action:@selector(changeCapture:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
         content.text = @"恢复默认设置";
         content.textProperties.color = UIColor.systemBlueColor;
@@ -152,18 +187,24 @@ static BOOL isActiveWindow(UIWindow *window) {
 }
 - (void)changeIdle:(UISwitch *)sender {
     self.idleRetraction = sender.isOn;
-    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance);
+    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested);
 }
 - (void)changeIsland:(UISwitch *)sender {
     self.islandAvoidance = sender.isOn;
-    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance);
+    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested);
+}
+- (void)changeCapture:(UISwitch *)sender {
+    self.captureRequested = sender.isOn;
+    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested);
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.section != 1) return;
+    if (path.section != 2) return;
     self.idleRetraction = self.islandAvoidance = YES;
-    if (self.onChange) self.onChange(YES, YES);
-    [tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+    self.captureRequested = NO;
+    if (self.onChange) self.onChange(YES, YES, NO);
+    [tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]
+             withRowAnimation:UITableViewRowAnimationNone];
 }
 @end
 
@@ -182,6 +223,12 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL idleRetraction;
 @property(nonatomic) BOOL islandAvoidance;
 @property(nonatomic, weak) UINavigationController *settingsPanel;
+@property(nonatomic) BOOL captureRequested;
+@property(nonatomic) BOOL captureAttempted;
+@property(nonatomic) RTLCCaptureStatus captureStatus;
+@property(nonatomic) CGFloat originalShadowOpacity;
+@property(nonatomic, strong) RTLCCaptureField *captureField;
+@property(nonatomic, weak) UIView *captureCanvas;
 @property(nonatomic) BOOL legacyHeight;
 @property(nonatomic) BOOL tracking;
 @property(nonatomic) BOOL holdFired;
@@ -203,6 +250,8 @@ static char RTLCGeometryContext;
 - (void)wake;
 - (int)currentBlockedDockSide;
 - (BOOL)openSettings;
+- (void)refreshCaptureLayer;
+- (void)restorePlainAppearance;
 @end
 
 @implementation RTLCEdgeOverlay
@@ -226,6 +275,7 @@ static char RTLCGeometryContext;
     _landscapeFraction = NAN;
     _idleRetraction = [defaults objectForKey:RTLCIdleKey] ? [defaults boolForKey:RTLCIdleKey] : YES;
     _islandAvoidance = [defaults objectForKey:RTLCIslandKey] ? [defaults boolForKey:RTLCIslandKey] : YES;
+    _captureRequested = [defaults boolForKey:RTLCCaptureKey];
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, pillHeight)];
     if (!RTLCUsesGlassShadowStyling()) {
@@ -235,6 +285,7 @@ static char RTLCGeometryContext;
         _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
                                                                 cornerRadius:pillWidth / 2].CGPath;
     }
+    _originalShadowOpacity = _carrier.layer.shadowOpacity;
     [self addSubview:_carrier];
 
     if (@available(iOS 26.0, *)) {
@@ -383,7 +434,12 @@ static char RTLCGeometryContext;
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [self stopRotationUpdates];
-    if (!self.window) { [self suspend]; return; }
+    self.captureAttempted = NO;
+    if (!self.window) {
+        [self suspend];
+        [self restorePlainAppearance];
+        return;
+    }
     // effectiveGeometry is KVO-observable since iOS 16; device notifications
     // and the delayed re-check in checkRotation remain as a fallback.
     if (@available(iOS 16.0, *)) {
@@ -460,8 +516,97 @@ static char RTLCGeometryContext;
     CGFloat y = RTLCDockY(fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
     return CGPointMake([self visibleDockLeading] ? CGRectGetMinX(area) : CGRectGetMaxX(area), y);
 }
+// Local rendering idea suggested by Decmoe47 (PR #3), referencing
+// yoxisem544/ScreenshotPreventing-iOS. No package or capture interception.
+- (void)reportCaptureStatus:(RTLCCaptureStatus)status {
+    if (self.captureStatus == status) return;
+    self.captureStatus = status;
+    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
+    if (panel) [panel updateCaptureStatus:status];
+}
+
+- (void)restorePlainAppearance {
+    if (!self.captureField && self.glass.superview == self.carrier) return;
+    [UIView performWithoutAnimation:^{
+        if (self.glass.superview != self.carrier) [self.carrier addSubview:self.glass];
+        self.glass.frame = self.carrier.bounds;
+        [self.captureField removeFromSuperview];
+        self.captureCanvas = nil;
+        self.captureField = nil;
+        self.carrier.layer.shadowOpacity = self.originalShadowOpacity;
+    }];
+}
+
+- (BOOL)captureCanvas:(UIView *)canvas fitsRect:(CGRect *)placement {
+    if (!canvas || canvas.superview != self.captureField || canvas.window != self.window ||
+        canvas.hidden || canvas.alpha < 0.99 || !self.captureField.isSecureTextEntry) return NO;
+    CGRect box = [canvas convertRect:self.carrier.bounds fromView:self.carrier];
+    CGRect rect = canvas.bounds;
+    if (!RTLCCaptureFits(CGRectGetMinX(rect), CGRectGetMinY(rect), CGRectGetWidth(rect),
+                         CGRectGetHeight(rect), CGRectGetMinX(box), CGRectGetMinY(box),
+                         CGRectGetWidth(box), CGRectGetHeight(box))) return NO;
+    if (placement) *placement = box;
+    return YES;
+}
+
+- (void)refreshCaptureLayer {
+    if (!self.captureRequested || !self.window) {
+        [self restorePlainAppearance];
+        [self reportCaptureStatus:self.captureRequested ? RTLCCaptureUnavailable : RTLCCaptureOff];
+        return;
+    }
+    if (self.tracking || self.suspended) return;
+
+    CGRect placement;
+    UIView *canvas = self.captureCanvas;
+    if (canvas && self.glass.superview == canvas && [self captureCanvas:canvas fitsRect:&placement]) {
+        if (!CGRectEqualToRect(self.glass.frame, placement)) self.glass.frame = placement;
+        return;
+    }
+    [self restorePlainAppearance];
+    if (self.captureAttempted) {
+        [self reportCaptureStatus:RTLCCaptureUnavailable];
+        return;
+    }
+
+    self.captureAttempted = YES;
+    BOOL mounted = NO;
+    @try {
+        RTLCCaptureField *field = [[RTLCCaptureField alloc] initWithFrame:self.carrier.bounds];
+        field.borderStyle = UITextBorderStyleNone;
+        field.backgroundColor = UIColor.clearColor;
+        field.opaque = NO;
+        field.userInteractionEnabled = NO;
+        field.accessibilityElementsHidden = YES;
+        field.secureTextEntry = YES;
+        self.captureField = field;
+        [self.carrier insertSubview:field belowSubview:self.glass];
+        [field setNeedsLayout];
+        [field layoutIfNeeded];
+
+        for (UIView *candidate in field.subviews) {
+            if (![NSStringFromClass(candidate.class) isEqualToString:@"_UITextLayoutCanvasView"] ||
+                ![self captureCanvas:candidate fitsRect:&placement]) continue;
+            [UIView performWithoutAnimation:^{
+                [candidate addSubview:self.glass];
+                self.glass.frame = placement;
+                // The carrier shadow sits outside the secure layer.
+                self.carrier.layer.shadowOpacity = 0;
+            }];
+            self.captureCanvas = candidate;
+            mounted = YES;
+            break;
+        }
+    } @catch (NSException *exception) {
+        // An unexpected UIKit hierarchy must not take the side button down.
+    }
+    if (!mounted) [self restorePlainAppearance];
+    [self reportCaptureStatus:mounted ? RTLCCaptureLayerReady : RTLCCaptureUnavailable];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (self.captureRequested) [self refreshCaptureLayer];
     CGRect area = [self safeMovementArea];
     // Old builds stored a safe-area ratio. Recover previous portrait endpoints
     // on a matching layout, without reinterpreting arbitrary landscape values.
@@ -687,14 +832,22 @@ static char RTLCGeometryContext;
     RTLCSettingsController *panel = [[RTLCSettingsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     panel.idleRetraction = self.idleRetraction;
     panel.islandAvoidance = self.islandAvoidance;
+    panel.captureRequested = self.captureRequested;
+    panel.captureStatus = self.captureStatus;
     __weak RTLCEdgeOverlay *weakOverlay = self;
-    panel.onChange = ^(BOOL idle, BOOL island) {
+    panel.onChange = ^(BOOL idle, BOOL island, BOOL capture) {
         RTLCEdgeOverlay *overlay = weakOverlay;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         [defaults setBool:idle forKey:RTLCIdleKey];
         [defaults setBool:island forKey:RTLCIslandKey];
         overlay.idleRetraction = idle;
         overlay.islandAvoidance = island;
+        if (capture != overlay.captureRequested) {
+            [defaults setBool:capture forKey:RTLCCaptureKey];
+            overlay.captureRequested = capture;
+            overlay.captureAttempted = NO;
+            [overlay refreshCaptureLayer];
+        }
         [overlay setNeedsLayout];
         [overlay layoutIfNeeded];
         [overlay wake];

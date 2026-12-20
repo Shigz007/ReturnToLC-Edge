@@ -1,4 +1,5 @@
 #include "../RTLCGesture.h"
+#include "../RTLCCapture.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -153,7 +154,16 @@ static void landscape(void) {
         }
     }
 }
+static void captureGeometry(void) {
+    assert(RTLCCaptureFits(0, 0, 9, 58, 0, 0, 9, 58));
+    assert(RTLCCaptureFits(0, 0, 9, 58, -0.25, 0, 9, 58));
+    assert(!RTLCCaptureFits(0, 0, 9, 40, 0, 0, 9, 58));
+    assert(!RTLCCaptureFits(0, 0, 9, 58, -2, 0, 9, 58));
+    assert(!RTLCCaptureFits(0, 0, 9, 0, 0, 0, 9, 58));
+    assert(!RTLCCaptureFits(0, 0, 9, 58, NAN, 0, 9, 58));
+}
 int main(void) {
+    captureGeometry();
     landscape();
     tapAndHold();
     settingsEntry();

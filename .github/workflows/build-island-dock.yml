@@ -1,8 +1,8 @@
-name: Build side button settings preview
+name: Build capture visibility preview
 on:
   workflow_dispatch:
   push:
-    branches: [test/edge-settings]
+    branches: [test/capture-visibility]
 permissions:
   contents: read
 jobs:
@@ -27,13 +27,13 @@ jobs:
         run: |
           bash build.sh
           cd out
-          mv ReturnToLC.dylib ReturnToLC-Settings-DoubleHaptic-Test.dylib
-          shasum -a 256 ReturnToLC-Settings-DoubleHaptic-Test.dylib > SHA256SUMS.txt
+          mv ReturnToLC.dylib ReturnToLC-CaptureVisibility-Test.dylib
+          shasum -a 256 ReturnToLC-CaptureVisibility-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-Settings-DoubleHaptic-Test
+          name: ReturnToLC-CaptureVisibility-Test
           path: |
-            out/ReturnToLC-Settings-DoubleHaptic-Test.dylib
+            out/ReturnToLC-CaptureVisibility-Test.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error
