@@ -44,8 +44,13 @@ static void settingsEntry(void) {
     RTLCSample(&g, 20, 20, 100.35);
     assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
     RTLCSample(&g, 20, 20, 100.799);
+    assert(!RTLCArmSettings(&g, 100.799, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
+    assert(!RTLCArmSettings(&g, 100.8, false));
     RTLCSample(&g, 20, 20, 100.8);
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
+    assert(RTLCArmSettings(&g, 100.8, true));
+    assert(!RTLCArmSettings(&g, 100.9, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
     assert(RTLCRelease(&g, false, true) == RTLCReleaseCancel);
     assert(RTLCRelease(&g, true, false) == RTLCReleaseHold);
@@ -57,15 +62,18 @@ static void settingsEntry(void) {
     RTLCSample(&g, 26, 20, 0.20);
     RTLCSample(&g, 20, 20, 0.30);
     RTLCSample(&g, 20, 20, 0.80);
+    assert(!RTLCArmSettings(&g, 0.80, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
 
     g = RTLCBegin(20, 20, 0);
     RTLCSample(&g, 21, 20, 0.80);
+    assert(RTLCArmSettings(&g, 0.80, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
 
     g = RTLCBegin(20, 20, 0);
     RTLCSample(&g, 20, 20, 0.35);
     RTLCSample(&g, 22, 20, 0.41);
+    assert(!RTLCArmSettings(&g, 0.80, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
 }
 static void motion(void) {

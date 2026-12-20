@@ -27,13 +27,13 @@ jobs:
         run: |
           bash build.sh
           cd out
-          mv ReturnToLC.dylib ReturnToLC-Settings-Test.dylib
-          shasum -a 256 ReturnToLC-Settings-Test.dylib > SHA256SUMS.txt
+          mv ReturnToLC.dylib ReturnToLC-Settings-DoubleHaptic-Test.dylib
+          shasum -a 256 ReturnToLC-Settings-DoubleHaptic-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-Settings-Test
+          name: ReturnToLC-Settings-DoubleHaptic-Test
           path: |
-            out/ReturnToLC-Settings-Test.dylib
+            out/ReturnToLC-Settings-DoubleHaptic-Test.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error

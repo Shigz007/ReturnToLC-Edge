@@ -57,12 +57,19 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
 @property(nonatomic, weak) UIView *coordinateView;
 @property(nonatomic) RTLCGesture input;
 - (BOOL)unlock;
+- (BOOL)armSettingsInside:(BOOL)inside;
+- (void)disqualifySettings;
 @end
 
 @implementation RTLCEdgeTouch
 - (BOOL)unlock {
     return RTLCUnlock(&_input, _input.start + RTLCHoldDuration);
 }
+- (BOOL)armSettingsInside:(BOOL)inside {
+    // This is called only from the second deadline on the main run loop.
+    return RTLCArmSettings(&_input, _input.start + RTLCSettingsDuration, inside);
+}
+- (void)disqualifySettings { _input.settingsMoved = true; }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (self.state != UIGestureRecognizerStatePossible || touches.count != 1) {
         self.state = self.state == UIGestureRecognizerStatePossible
@@ -180,6 +187,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL holdFired;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *holdFeedback;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *tapFeedback;
+@property(nonatomic, strong) UISelectionFeedbackGenerator *settingsFeedback;
 @property(nonatomic) CGPoint startCenter;
 @property(nonatomic, strong) RTLCEdgeTouch *touch;
 @property(nonatomic) CGRect previousArea;
@@ -248,6 +256,7 @@ static char RTLCGeometryContext;
         _holdFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
     }
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    _settingsFeedback = [UISelectionFeedbackGenerator new];
     [_carrier addSubview:_glass];
     // Fade only the contour. Preserve the glass backdrop during idle retraction.
     _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
@@ -538,10 +547,18 @@ static char RTLCGeometryContext;
 - (void)holdDeadline {
     if (self.tracking && !self.suspended && [self.touch unlock]) [self fireHoldFeedback];
 }
+- (void)settingsDeadline {
+    if (!self.tracking || self.suspended || !isActiveWindow(self.window) ||
+        self.settingsPanel || self.opening || self.failureAlert) return;
+    RTLCGesture g = self.touch.input;
+    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
+    if ([self.touch armSettingsInside:inside]) [self.settingsFeedback selectionChanged];
+}
 - (void)fireHoldFeedback {
     if (!self.tracking || self.holdFired || !self.window) return;
     self.holdFired = YES;
     [self.holdFeedback impactOccurred];
+    if (!self.touch.input.settingsMoved) [self.settingsFeedback prepare];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         [UIView animateWithDuration:0.14 delay:0 options:animationOptions animations:^{
             self.carrier.transform = CGAffineTransformMakeScale(1.18, 1.03);
@@ -619,6 +636,8 @@ static char RTLCGeometryContext;
         [self.tapFeedback prepare];
         [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:RTLCHoldDuration
                       inModes:@[NSRunLoopCommonModes]];
+        [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:RTLCSettingsDuration
+                      inModes:@[NSRunLoopCommonModes]];
         CALayer *shown = self.carrier.layer.presentationLayer;
         if (shown) {
             CGPoint point = shown.position;
@@ -635,13 +654,16 @@ static char RTLCGeometryContext;
     BOOL changed = touch.state == UIGestureRecognizerStateChanged;
     if (g.cancelled || g.unlocked || !changed)
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(holdDeadline) object:nil];
+    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
+    if (!inside) [touch disqualifySettings];
+    if (g.cancelled || g.dragged || g.settingsMoved || !inside || !changed)
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(settingsDeadline) object:nil];
     if (ended || changed) {
         if (g.unlocked && !self.holdFired) [self fireHoldFeedback];
         if (g.dragged) [self drag:g];
     }
     if (changed) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(relax) object:nil];
-    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
     RTLCReleaseAction action = RTLCRelease(&g, ended, inside);
     self.tracking = NO;
     CGPoint v = CGPointZero;

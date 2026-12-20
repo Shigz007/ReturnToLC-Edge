@@ -12,7 +12,7 @@ typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCRele
 typedef struct {
     double x, y, time, anchorX, anchorY, start;
     double vx, vy, originX, originY;
-    bool cancelled, unlocked, dragged, settingsMoved;
+    bool cancelled, unlocked, dragged, settingsMoved, settingsArmed;
 } RTLCGesture;
 
 static inline RTLCGesture RTLCBegin(double x, double y, double t) {
@@ -58,11 +58,18 @@ static inline void RTLCSample(RTLCGesture *g, double x, double y, double t) {
     g->time = fmax(g->time, t);
 }
 
+static inline bool RTLCArmSettings(RTLCGesture *g, double t, bool inside) {
+    if (g->cancelled || !g->unlocked || g->dragged || g->settingsMoved ||
+        g->settingsArmed || !inside || t < g->start + RTLCSettingsDuration) return false;
+    g->settingsArmed = true;
+    return true;
+}
+
 static inline RTLCReleaseAction RTLCRelease(const RTLCGesture *g, bool ended, bool inside) {
     if (!ended || g->cancelled) return RTLCReleaseCancel;
     if (g->dragged) return RTLCReleaseDock;
     if (g->unlocked) {
-        if (inside && !g->settingsMoved && g->time >= g->start + RTLCSettingsDuration)
+        if (g->settingsArmed && inside && !g->settingsMoved && g->time >= g->start + RTLCSettingsDuration)
             return RTLCReleaseSettings;
         return RTLCReleaseHold;
     }
