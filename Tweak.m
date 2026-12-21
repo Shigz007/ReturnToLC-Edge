@@ -341,17 +341,20 @@ static NSString *RTLCTimingValue(NSInteger value) {
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
 }
 - (void)applySettingsBackground:(UITableViewCell *)cell sheet:(UISheetPresentationController *)sheet {
-    BOOL frosted = [sheet.selectedDetentIdentifier isEqualToString:UISheetPresentationControllerDetentIdentifierMedium] &&
-                   !UIAccessibilityIsReduceTransparencyEnabled();
-    if (!frosted) {
-        // nil restores the same grouped cell background used before the trial.
-        if (cell.backgroundConfiguration != nil) cell.backgroundConfiguration = nil;
-        return;
-    }
     if (@available(iOS 16.0, *)) {
+        BOOL frosted = [sheet.selectedDetentIdentifier isEqualToString:UISheetPresentationControllerDetentIdentifierMedium] &&
+                       self.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact &&
+                       !UIAccessibilityIsReduceTransparencyEnabled();
+        // Restoring nil after overriding the background can leave a reused row transparent.
+        // Use an explicit grouped background in both modes, including on rows coming into view.
         UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
-        background.backgroundColor = UIColor.clearColor;
-        background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+        if (frosted) {
+            background.backgroundColor = UIColor.clearColor;
+            background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+        } else {
+            background.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+            background.visualEffect = nil;
+        }
         cell.backgroundConfiguration = background;
     }
 }
@@ -1999,6 +2002,7 @@ static char RTLCGeometryContext;
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
                                                   [UISheetPresentationControllerDetent largeDetent]];
+    nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium;
     nav.sheetPresentationController.prefersGrabberVisible = YES;
     nav.sheetPresentationController.delegate = panel;
     self.settingsPanel = nav;
