@@ -1043,8 +1043,8 @@ static char RTLCGeometryContext;
         ? self.landscapeFraction : self.fraction;
     CGFloat y = RTLCDockY(fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
     if (self.usesDefaultDockHeight && CGRectGetHeight(self.bounds) > CGRectGetWidth(self.bounds)) {
-        // Match the portrait reference near the system Shut Down row, without widening the drag limits.
-        CGFloat reference = CGRectGetMinY(self.bounds) + 0.91 * CGRectGetHeight(self.bounds);
+        // Default follows the portrait reference, without changing the custom drag limits.
+        CGFloat reference = CGRectGetMinY(self.bounds) + 0.365 * CGRectGetHeight(self.bounds);
         y = bounded(reference, CGRectGetMinY(safe), CGRectGetMaxY(safe));
     }
     return CGPointMake([self visibleDockLeading] ? CGRectGetMinX(area) : CGRectGetMaxX(area), y);
