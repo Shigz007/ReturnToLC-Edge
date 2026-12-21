@@ -15,6 +15,7 @@
 @interface NSUserDefaults (RTLCGuestContext)
 + (NSDictionary *)guestAppInfo;
 + (NSString *)lcGuestAppId;
++ (NSBundle *)lcMainBundle;
 @end
 
 static BOOL RTLCIsGuestApp(void) {
@@ -98,6 +99,19 @@ static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSString *key) {
 static const CGFloat edgeGap = 3, hitWidth = 32;
 static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
+}
+// Temporary read-only diagnostic for the test build. Do not use these values
+// for UI language selection until host and guest language choices are tested.
+static NSString *RTLCPreviewLanguageDiagnostic(void) {
+    NSBundle *host = [NSUserDefaults respondsToSelector:@selector(lcMainBundle)] ? [NSUserDefaults lcMainBundle] : nil;
+    NSBundle *guest = NSBundle.mainBundle;
+    NSString *missing = RTLCText(@"未读到", @"Unavailable");
+    NSString *hostLanguage = host && host != guest ? (host.preferredLocalizations.firstObject ?: missing) : missing;
+    NSString *guestLanguage = guest.preferredLocalizations.firstObject ?: missing;
+    NSString *preferred = NSLocale.preferredLanguages.firstObject ?: missing;
+    return [NSString stringWithFormat:RTLCText(@"语言对照（仅测试）\nLiveContainer 资源：%@\n容器 App 资源：%@\niOS 首选（此进程）：%@",
+                                                @"Language check (test only)\nLiveContainer resources: %@\nGuest app resources: %@\niOS preference (this process): %@"),
+            hostLanguage, guestLanguage, preferred];
 }
 static const NSInteger RTLCSettingsGestureButtonTag = 205;
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
@@ -373,8 +387,11 @@ static NSString *RTLCTimingValue(NSInteger value) {
     }
     if (section == 4) return RTLCText(@"只恢复所选类别。此 App 使用全局设置时，也会更新该类别的共享值。",
                                      @"Resets only the selected category, including its shared values if this app uses sharing.");
-    if (section == 5) return RTLCText(@"恢复此 App 的全部侧键设置和位置，关闭全局并清空排除名单。不影响其他 App 的独立设置。",
-                                     @"Resets this app’s edge button settings and position, turns off sharing, and clears exclusions. Other apps keep their own settings.");
+    if (section == 5) {
+        NSString *help = RTLCText(@"恢复此 App 的全部侧键设置和位置，关闭全局并清空排除名单。不影响其他 App 的独立设置。",
+                                  @"Resets this app’s edge button settings and position, turns off sharing, and clears exclusions. Other apps keep their own settings.");
+        return [NSString stringWithFormat:@"%@\n\n%@", help, RTLCPreviewLanguageDiagnostic()];
+    }
     return nil;
 }
 - (void)refreshCaptureFooter {
