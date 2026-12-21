@@ -217,8 +217,10 @@ static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingI
 static NSInteger RTLCTimingDefault(RTLCTimingKind kind) {
     return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100) : lround(RTLCDoubleTapInterval * 100);
 }
+static NSInteger RTLCTimingStep(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 100 : 5; }
 static NSInteger RTLCTimingClamp(RTLCTimingKind kind, NSInteger value) {
-    return MAX(RTLCTimingMin(kind), MIN(value, RTLCTimingMax(kind)));
+    NSInteger bounded = MAX(RTLCTimingMin(kind), MIN(value, RTLCTimingMax(kind)));
+    return kind == RTLCTimingIdle ? (bounded / 100) * 100 : bounded;
 }
 static NSString *RTLCTimingTitle(RTLCTimingKind kind) {
     if (kind == RTLCTimingIdle) return RTLCText(@"收起延时", @"Retraction Delay");
@@ -258,48 +260,22 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [picker.topAnchor constraintEqualToAnchor:area.topAnchor],
         [picker.bottomAnchor constraintEqualToAnchor:area.bottomAnchor]
     ]];
-    if (self.kind == RTLCTimingIdle) {
-        UILabel *decimal = [UILabel new];
-        decimal.text = @".";
-        decimal.font = [UIFont monospacedDigitSystemFontOfSize:20 weight:UIFontWeightRegular];
-        decimal.translatesAutoresizingMaskIntoConstraints = NO;
-        decimal.isAccessibilityElement = NO;
-        picker.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
-        [self.view addSubview:decimal];
-        [NSLayoutConstraint activateConstraints:@[
-            [decimal.centerXAnchor constraintEqualToAnchor:picker.centerXAnchor],
-            [decimal.centerYAnchor constraintEqualToAnchor:picker.centerYAnchor]
-        ]];
-        [picker selectRow:(self.initialValue - RTLCTimingMin(self.kind)) / 100 inComponent:0 animated:NO];
-        [picker selectRow:500 + self.initialValue % 100 inComponent:1 animated:NO];
-    } else {
-        [picker selectRow:(self.initialValue - RTLCTimingMin(self.kind)) / 5 inComponent:0 animated:NO];
-    }
+    [picker selectRow:(self.initialValue - RTLCTimingMin(self.kind)) / RTLCTimingStep(self.kind)
+          inComponent:0 animated:NO];
 }
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
     return UIModalPresentationNone;
 }
-- (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)picker { return self.kind == RTLCTimingIdle ? 2 : 1; }
+- (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)picker { return 1; }
 - (NSInteger)pickerView:(UIPickerView *)picker numberOfRowsInComponent:(NSInteger)component {
-    if (self.kind == RTLCTimingIdle) return component == 0 ? (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / 100 + 1 : 1000;
-    return (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / 5 + 1;
+    return (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / RTLCTimingStep(self.kind) + 1;
 }
 - (NSString *)pickerView:(UIPickerView *)picker titleForRow:(NSInteger)row forComponent:(NSInteger)component {
-    if (self.kind != RTLCTimingIdle) return RTLCTimingDigits(RTLCTimingMin(self.kind) + 5 * row);
-    return [NSString stringWithFormat:@"%02ld", (long)(component == 0 ? row + RTLCTimingMin(self.kind) / 100 : row % 100)];
+    NSInteger value = RTLCTimingMin(self.kind) + RTLCTimingStep(self.kind) * row;
+    return self.kind == RTLCTimingIdle ? RTLCTimingCompactDigits(value) : RTLCTimingDigits(value);
 }
 - (void)pickerView:(UIPickerView *)picker didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
-    NSInteger value;
-    if (self.kind == RTLCTimingIdle) {
-        NSInteger wholeSeconds = [picker selectedRowInComponent:0] + RTLCTimingMin(self.kind) / 100;
-        NSInteger current = [picker selectedRowInComponent:1];
-        NSInteger fraction = wholeSeconds == RTLCTimingMax(self.kind) / 100 ? 0 : current % 100;
-        if (current < 100 || current >= 900 || current % 100 != fraction)
-            [picker selectRow:500 + fraction inComponent:1 animated:NO];
-        value = wholeSeconds * 100 + fraction;
-    } else {
-        value = RTLCTimingMin(self.kind) + 5 * row;
-    }
+    NSInteger value = RTLCTimingMin(self.kind) + RTLCTimingStep(self.kind) * row;
     if (self.onValueChange) self.onValueChange(RTLCTimingClamp(self.kind, value));
 }
 @end
