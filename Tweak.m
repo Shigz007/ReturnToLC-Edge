@@ -159,8 +159,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return section == 0 ? 3 : section == 1 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。也可在滑轨下方直接输入。静止不透明度不会高于活跃值。",
-                                     @"Drag to fine-tune or release near a tick to snap. You can also type below the slider. Idle opacity cannot exceed active opacity.");
+    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。也可点右侧数字直接输入。静止不透明度不会高于活跃值。",
+                                     @"Drag to fine-tune or release near a tick to snap. Tap the field on the right to type an exact value. Idle opacity cannot exceed active opacity.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
     if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
@@ -261,7 +261,12 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
     UITextField *number = [UITextField new];
     number.tag = 200 + row;
-    number.borderStyle = UITextBorderStyleRoundedRect;
+    number.borderStyle = UITextBorderStyleNone;
+    number.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.06];
+    number.layer.cornerRadius = 9;
+    number.layer.cornerCurve = kCACornerCurveContinuous;
+    number.layer.borderWidth = 0.5;
+    number.layer.borderColor = [UIColor.labelColor colorWithAlphaComponent:0.18].CGColor;
     number.textAlignment = NSTextAlignmentCenter;
     number.keyboardType = UIKeyboardTypeNumberPad;
     number.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular];
@@ -278,12 +283,13 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     suffix.text = @"%";
     suffix.textColor = UIColor.secondaryLabelColor;
     suffix.accessibilityElementsHidden = YES;
-    UIView *space = [UIView new];
-    UIStackView *entry = [[UIStackView alloc] initWithArrangedSubviews:@[space, number, suffix]];
+    UIStackView *entry = [[UIStackView alloc] initWithArrangedSubviews:@[number, suffix]];
+    [entry setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [entry setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     entry.spacing = 6;
     entry.alignment = UIStackViewAlignmentCenter;
     [[number.widthAnchor constraintEqualToConstant:66] setActive:YES];
-    [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
+    [[number.heightAnchor constraintGreaterThanOrEqualToConstant:40] setActive:YES];
     [suffix setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
     UISlider *slider = [UISlider new];
@@ -303,7 +309,10 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [slider addTarget:self action:@selector(finishAppearance:)
      forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label, slider, entry]];
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[label, entry]];
+    header.alignment = UIStackViewAlignmentCenter;
+    header.spacing = 8;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, slider]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 6;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
