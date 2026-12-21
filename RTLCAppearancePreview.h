@@ -2,6 +2,7 @@
 #define RTLC_APPEARANCE_PREVIEW_H
 #include <math.h>
 #include <stdbool.h>
+enum { RTLCFineSizeMin = 60, RTLCFineSizeMax = 150, RTLCFineOpacityMin = 30, RTLCFineOpacityMax = 100 };
 enum { RTLCSizeCount = 5, RTLCSizeDefault = 2, RTLCOpacityCount = 4, RTLCOpacityDefault = 3 };
 static inline int RTLCStep(double v, int count, int fallback) {
     if (!isfinite(v)) return fallback;
@@ -24,5 +25,11 @@ static inline double RTLCFineSizeWidth(int percent) { return 9 * percent / 100.0
 static inline double RTLCFineSizeHeight(int percent) { return 58 * percent / 100.0; }
 static inline double RTLCFineHitHeight(int percent) { return fmax(76, RTLCFineSizeHeight(percent) + 12); }
 static inline int RTLCEffectiveIdle(int active, int saved) { return active < saved ? active : saved; }
-static inline float RTLCIdleFraction(double percent) { return (float)(fmin(100, fmax(70, percent)) - 70) / 30.0f; }
+static inline float RTLCIdleFraction(double percent) {
+    return (float)(fmin(RTLCFineOpacityMax, fmax(RTLCFineOpacityMin, percent)) - RTLCFineOpacityMin)
+        / (RTLCFineOpacityMax - RTLCFineOpacityMin);
+}
+static inline double RTLCIdlePercentFromFraction(double fraction) {
+    return RTLCFineOpacityMin + (RTLCFineOpacityMax - RTLCFineOpacityMin) * fraction;
+}
 #endif

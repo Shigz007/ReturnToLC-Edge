@@ -184,10 +184,19 @@ int main(void) {
     assert(RTLCEffectiveIdle(80, savedIdle) == 80);
     assert(RTLCEffectiveIdle(100, savedIdle) == 90);
     assert(RTLCEffectiveIdle(92, 83) == 83);
-    assert(RTLCIdleFraction(70) == 0 && RTLCIdleFraction(100) == 1);
-    assert(fabs(RTLCIdleFraction(80) - 1.0 / 3) < 1e-6);
+    assert(RTLCIdleFraction(30) == 0 && RTLCIdleFraction(100) == 1);
+    assert(RTLCFinePercent(55, RTLCFineSizeMin, RTLCFineSizeMax, false) == 60);
+    assert(RTLCFinePercent(179, RTLCFineSizeMin, RTLCFineSizeMax, false) == 150);
+    assert(RTLCFinePercent(9, RTLCFineOpacityMin, RTLCFineOpacityMax, false) == 30);
+    assert(RTLCFinePercent(80, RTLCFineOpacityMin, 30, false) == 30);
+    assert(RTLCEffectiveIdle(30, 100) == 30 && RTLCEffectiveIdle(100, 45) == 45);
+    assert(RTLCFineHitHeight(60) == 76 && RTLCFineHitHeight(150) == 99);
+    for (int p = 30; p <= 100; p++) {
+        assert(RTLCFinePercent(RTLCIdlePercentFromFraction(RTLCIdleFraction(p)), 30, 100, false) == p);
+    }
+    assert(fabs(RTLCIdleFraction(80) - 50.0 / 70) < 1e-6);
     assert(RTLCIdleFraction(80.1) > RTLCIdleFraction(80));
-    assert(fabs(RTLCIdleFraction(80.25) - 10.25 / 30) < 1e-6);
+    assert(fabs(RTLCIdleFraction(80.25) - 50.25 / 70) < 1e-6);
     landscape();
     tapAndHold();
     settingsEntry();

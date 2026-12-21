@@ -345,7 +345,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     }
 }
 - (void)setAppearanceRow:(NSInteger)row percent:(double)raw snap:(BOOL)snap {
-    NSInteger lower = row == 0 ? 80 : 70, upper = row == 0 ? 120 : row == 2 ? self.activePercent : 100;
+    NSInteger lower = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin, upper = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
     NSInteger value = RTLCFinePercent(raw, (int)lower, (int)upper, snap);
     self.previewIdle = row == 2;
     NSInteger prior = [self appearancePercent:row], priorIdle = self.idlePercent;
@@ -358,8 +358,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 }
 - (void)applySlider:(UISlider *)slider snap:(BOOL)snap {
     NSInteger row = slider.tag - 100;
-    double raw = row == 2 ? 70.0 + 30.0 * slider.value : slider.value;
-    if (row == 2 && RTLCFinePercent(raw, 70, (int)self.activePercent, snap) == [self appearancePercent:2]) {
+    double raw = row == 2 ? RTLCIdlePercentFromFraction(slider.value) : slider.value;
+    if (row == 2 && RTLCFinePercent(raw, RTLCFineOpacityMin, (int)self.activePercent, snap) == [self appearancePercent:2]) {
         // Touching an already capped knob must not overwrite the stored preference.
         if (snap || raw > self.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
         return;
@@ -408,8 +408,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [self commitSettings];
 }
 - (void)enterAppearance:(UIButton *)button {
-    NSInteger row = button.tag - 200, lo = row == 0 ? 80 : 70;
-    NSInteger hi = row == 0 ? 120 : row == 2 ? self.activePercent : 100;
+    NSInteger row = button.tag - 200, lo = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
+    NSInteger hi = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
     NSString *message = [NSString stringWithFormat:RTLCText(@"输入 %ld–%ld 的整数百分比。", @"Enter a whole percentage from %ld to %ld."),
                                                     (long)lo, (long)hi];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self appearanceName:row]
@@ -439,10 +439,12 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     RTLCSettingsSlider *slider = [RTLCSettingsSlider new];
     slider.exclusiveTouch = NO;
     slider.tag = 100 + row;
-    slider.minimumValue = row == 0 ? 80 : row == 1 ? 70 : 0;
-    slider.maximumValue = row == 0 ? 120 : row == 1 ? 100 : 1;
+    slider.minimumValue = row == 0 ? RTLCFineSizeMin : row == 1 ? RTLCFineOpacityMin : 0;
+    slider.maximumValue = row == 0 ? RTLCFineSizeMax : row == 1 ? RTLCFineOpacityMax : 1;
     if (@available(iOS 26.0, *)) {
-        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0 ? 5 : 4];
+        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0
+            ? (RTLCFineSizeMax - RTLCFineSizeMin) / 10 + 1
+            : (RTLCFineOpacityMax - RTLCFineOpacityMin) / 10 + 1];
         track.allowsTickValuesOnly = NO;
         slider.trackConfiguration = track;
     }
@@ -714,9 +716,9 @@ static char RTLCGeometryContext;
     NSNumber *size = RTLCProfileNumber(profile, RTLCSizeKey), *opacity = RTLCProfileNumber(profile, RTLCOpacityKey);
     NSInteger previousSize = size ? RTLCSizePercent(size.doubleValue) : 100;
     NSInteger previousOpacity = opacity ? RTLCOpacityPercent(opacity.doubleValue) : 100;
-    _sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCSizePercentKey) ?: @(previousSize)).doubleValue, 80, 120, false);
-    _activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCActivePercentKey) ?: @(previousOpacity)).doubleValue, 70, 100, false);
-    _idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCIdlePercentKey) ?: @(_activePercent)).doubleValue, 70, 100, false);
+    _sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCSizePercentKey) ?: @(previousSize)).doubleValue, RTLCFineSizeMin, RTLCFineSizeMax, false);
+    _activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCActivePercentKey) ?: @(previousOpacity)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax, false);
+    _idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCIdlePercentKey) ?: @(_activePercent)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax, false);
     return state;
 }
 - (NSDictionary *)refreshEffectiveProfile {
