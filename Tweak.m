@@ -349,7 +349,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     if (self.onDismiss) self.onDismiss();
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 5; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     // An actual zero asks the table to fall back to the grouped header height.
     return section == 0 ? CGFLOAT_MIN : UITableViewAutomaticDimension;
@@ -360,7 +360,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 3) return self.sharingEnabled ? 2 : 1;
     if (section == 1) return self.idleRetraction ? 5 : 4;
-    if (section == 4) return RTLCResetAll + 1;
+    if (section == 4) return RTLCResetAll;
     return section == 0 ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
@@ -371,8 +371,10 @@ static NSString *RTLCTimingValue(NSInteger value) {
         return RTLCText(@"开启时以此 App 的设置和位置为准。关闭后，各 App 恢复独立配置；在当前 App 手动改过的项目会保留。",
                         @"Starts with this app’s settings and position. Turn off to restore each app’s own settings, including changes made in that app.");
     }
-    if (section == 4) return RTLCText(@"单项恢复只改所选类别。此 App 使用全局设置时，也会更新该类别的共享值。恢复全部会关闭全局并清空排除名单，不影响其他 App 的独立设置。",
-                                     @"A partial reset changes only the selected category, including its shared values if this app uses sharing. Resetting all turns off sharing and clears exclusions, without changing other apps’ own settings.");
+    if (section == 4) return RTLCText(@"只恢复所选类别。此 App 使用全局设置时，也会更新该类别的共享值。",
+                                     @"Resets only the selected category, including its shared values if this app uses sharing.");
+    if (section == 5) return RTLCText(@"恢复此 App 的全部侧键设置和位置，关闭全局并清空排除名单。不影响其他 App 的独立设置。",
+                                     @"Resets this app’s edge button settings and position, turns off sharing, and clears exclusions. Other apps keep their own settings.");
     return nil;
 }
 - (void)refreshCaptureFooter {
@@ -453,7 +455,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     for (UITableViewCell *cell in table.visibleCells) {
         NSIndexPath *path = [table indexPathForCell:cell];
         if (!path) continue;
-        BOOL standardRow = path.section != 0 && path.section != 4 &&
+        BOOL standardRow = path.section != 0 && path.section < 4 &&
                            !(path.section == 1 && path.row == (self.idleRetraction ? 3 : 2));
         UILayoutGuide *guide = (standardRow ? [self titleGuideInView:cell.contentView] : nil)
                                ?: cell.contentView.layoutMarginsGuide;
@@ -958,8 +960,9 @@ static NSString *RTLCTimingValue(NSInteger value) {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
-    if (path.section == 4) {
-        content.text = RTLCResetTitle((RTLCResetScope)path.row);
+    if (path.section >= 4) {
+        RTLCResetScope scope = path.section == 5 ? RTLCResetAll : (RTLCResetScope)path.row;
+        content.text = RTLCResetTitle(scope);
         content.textProperties.color = UIColor.clearColor;
         cell.contentConfiguration = content;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -977,7 +980,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [reset setTitle:content.text forState:UIControlStateNormal];
         reset.isAccessibilityElement = YES;
         reset.exclusiveTouch = NO;
-        reset.tag = path.row;
+        reset.tag = scope;
         [reset addTarget:self action:@selector(restoreDefaults:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [cell addSubview:reset];
         [NSLayoutConstraint activateConstraints:@[
