@@ -5,8 +5,8 @@
 
 static const double RTLCHoldDuration = 0.35;
 static const double RTLCHoldTolerance = 10.0;
-static const double RTLCDragDistance = 1.5;
-static const double RTLCSettingsDuration = 0.80;
+static const double RTLCDragDistance = 3.0;
+static const double RTLCSettingsDuration = 1.00;
 static const double RTLCSettingsTolerance = 5.0;
 static const double RTLCDoubleTapInterval = 0.25;
 // deadline == 0 means no first tap is pending.
@@ -18,7 +18,7 @@ static inline bool RTLCSecondTapBegins(double deadline, double time) {
 }
 typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCReleaseHold, RTLCReleaseSettings } RTLCReleaseAction;
 typedef struct {
-    double x, y, time, anchorX, anchorY, start, settingsDuration;
+    double x, y, time, anchorX, anchorY, start, settingsDuration, holdDuration;
     double vx, vy, originX, originY;
     bool cancelled, unlocked, dragged, settingsMoved, settingsArmed;
 } RTLCGesture;
@@ -29,11 +29,12 @@ static inline RTLCGesture RTLCBegin(double x, double y, double t) {
     g.y = g.anchorY = g.originY = y;
     g.time = g.start = t;
     g.settingsDuration = RTLCSettingsDuration;
+    g.holdDuration = RTLCHoldDuration;
     return g;
 }
 
 static inline bool RTLCUnlock(RTLCGesture *g, double t) {
-    if (g->cancelled || g->unlocked || t < g->start + RTLCHoldDuration) return false;
+    if (g->cancelled || g->unlocked || t < g->start + g->holdDuration) return false;
     g->unlocked = true;
     g->anchorX = g->x;
     g->anchorY = g->y;
@@ -46,7 +47,7 @@ static inline void RTLCSample(RTLCGesture *g, double x, double y, double t) {
     if (g->cancelled) return;
     double sx = x - g->originX, sy = y - g->originY;
     if (sx*sx + sy*sy > RTLCSettingsTolerance*RTLCSettingsTolerance) g->settingsMoved = true;
-    double deadline = g->start + RTLCHoldDuration;
+    double deadline = g->start + g->holdDuration;
     if (t >= deadline) RTLCUnlock(g, deadline);
     double distance = hypot(x - g->anchorX, y - g->anchorY);
     if (!g->unlocked) {

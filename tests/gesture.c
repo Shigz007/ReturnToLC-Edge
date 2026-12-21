@@ -17,9 +17,9 @@ static void tapAndHold(void) {
     assert(!RTLCUnlock(&g, 0.36));
     closeTo(g.anchorX, 18);
     closeTo(g.anchorY, 18);
-    RTLCSample(&g, 19.5, 18, 0.40);
+    RTLCSample(&g, 21.0, 18, 0.40);
     assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
-    RTLCSample(&g, 19.51, 18, 0.42);
+    RTLCSample(&g, 21.01, 18, 0.42);
     assert(RTLCRelease(&g, true, false) == RTLCReleaseDock);
     RTLCSample(&g, 18, 18, 0.44);
     assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
@@ -41,6 +41,7 @@ static void tapAndHold(void) {
 }
 static void settingsEntry(void) {
     RTLCGesture g = RTLCBegin(20, 20, 100);
+    g.settingsDuration = 0.80;
     RTLCSample(&g, 20, 20, 100.349);
     assert(RTLCRelease(&g, true, true) == RTLCReleaseActivate);
     RTLCSample(&g, 20, 20, 100.35);
@@ -56,11 +57,12 @@ static void settingsEntry(void) {
     assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
     assert(RTLCRelease(&g, false, true) == RTLCReleaseCancel);
     assert(RTLCRelease(&g, true, false) == RTLCReleaseHold);
-    RTLCSample(&g, 22, 20, 100.85);
+    RTLCSample(&g, 24, 20, 100.85);
     RTLCSample(&g, 20, 20, 100.90);
     assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
 
     g = RTLCBegin(20, 20, 0);
+    g.settingsDuration = 0.80;
     RTLCSample(&g, 26, 20, 0.20);
     RTLCSample(&g, 20, 20, 0.30);
     RTLCSample(&g, 20, 20, 0.80);
@@ -68,20 +70,43 @@ static void settingsEntry(void) {
     assert(RTLCRelease(&g, true, true) == RTLCReleaseHold);
 
     g = RTLCBegin(20, 20, 0);
+    g.settingsDuration = 0.80;
     RTLCSample(&g, 21, 20, 0.80);
     assert(RTLCArmSettings(&g, 0.80, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
 
     g = RTLCBegin(20, 20, 0);
+    g.settingsDuration = 0.80;
     RTLCSample(&g, 20, 20, 0.35);
-    RTLCSample(&g, 22, 20, 0.41);
+    RTLCSample(&g, 24, 20, 0.41);
     assert(!RTLCArmSettings(&g, 0.80, true));
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
+    g = RTLCBegin(0, 0, 0);
+    g.holdDuration = 0.45;
+    RTLCSample(&g, 0, 0, 0.449);
+    assert(!g.unlocked);
+    RTLCSample(&g, 0, 0, 0.45);
+    assert(g.unlocked);
+    RTLCSample(&g, 2.9, 0, 0.95);
+    assert(!g.dragged);
+    assert(!RTLCArmSettings(&g, 0.95, true));
+    RTLCSample(&g, 2.9, 0, 1.0);
+    assert(RTLCArmSettings(&g, 1.0, true));
+    assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
+
+    g = RTLCBegin(0, 0, 0);
+    g.holdDuration = 0.25;
+    RTLCSample(&g, 0, 0, 0.25);
+    assert(g.unlocked);
+    RTLCSample(&g, 3.1, 0, 0.35);
+    RTLCSample(&g, 0, 0, 1.0);
+    assert(!RTLCArmSettings(&g, 1.0, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseDock);
 }
 static void motion(void) {
     closeTo(RTLCDragScale(0, 0), 0);
     closeTo(RTLCDragScale(1.5, 0), 0);
-    closeTo(RTLCDragScale(3, -4), 0.7);
+    closeTo(RTLCDragScale(3, -4), 0.4);
     closeTo(RTLCProjected(180, 200, 400, true), 180);
     assert(RTLCProjected(30, 1500, 400, true) > 200);
     assert(RTLCProjected(370, -1500, 400, true) < 200);

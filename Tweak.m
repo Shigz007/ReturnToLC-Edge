@@ -44,6 +44,8 @@ static NSString *const RTLCSideKey = @"ReturnToLC.edge.left";
 static NSString *const RTLCLegacyHeightKey = @"ReturnToLC.edge.fraction";
 static NSString *const RTLCHeightKey = @"ReturnToLC.edge.dockFraction";
 static NSString *const RTLCIdleKey = @"ReturnToLC.edge.idleRetraction";
+static NSString *const RTLCDragHoldKey = @"ReturnToLC.edge.dragHoldCentiseconds";
+static NSString *const RTLCIdleDepthKey = @"ReturnToLC.edge.idleDepth";
 static NSString *const RTLCIdleDelayKey = @"ReturnToLC.edge.idleDelayCentiseconds";
 static NSString *const RTLCSettingsHoldKey = @"ReturnToLC.edge.settingsHoldCentiseconds";
 static NSString *const RTLCSettingsDoubleKey = @"ReturnToLC.edge.settingsDoubleCentiseconds";
@@ -78,7 +80,7 @@ static NSURL *RTLCSharedProfileURL(void) {
 static NSArray<NSString *> *RTLCProfileKeys(void) {
     return @[RTLCSideKey, RTLCLegacyHeightKey, RTLCHeightKey, RTLCIdleKey,
         RTLCIslandKey, RTLCCaptureKey, RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey,
-        RTLCActivePercentKey, RTLCIdlePercentKey, RTLCSettingsGestureKey, RTLCIdleDelayKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey];
+        RTLCActivePercentKey, RTLCIdlePercentKey, RTLCSettingsGestureKey, RTLCIdleDelayKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey, RTLCDragHoldKey, RTLCIdleDepthKey];
 }
 
 static NSDictionary *RTLCLocalProfile(void) {
@@ -157,7 +159,7 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
 
 @implementation RTLCEdgeTouch
 - (BOOL)unlock {
-    return RTLCUnlock(&_input, _input.start + RTLCHoldDuration);
+    return RTLCUnlock(&_input, _input.start + _input.holdDuration);
 }
 - (BOOL)armSettingsInside:(BOOL)inside {
     // This is called only from the second deadline on the main run loop.
@@ -249,7 +251,7 @@ static NSArray<NSString *> *RTLCKeysForReset(RTLCResetScope scope) {
         case RTLCResetAppearance:
             return @[RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey, RTLCActivePercentKey, RTLCIdlePercentKey];
         case RTLCResetBehavior:
-            return @[RTLCIdleKey, RTLCIdleDelayKey, RTLCIslandKey, RTLCSettingsGestureKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey];
+            return @[RTLCIdleKey, RTLCIdleDelayKey, RTLCIslandKey, RTLCSettingsGestureKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey, RTLCDragHoldKey, RTLCIdleDepthKey];
         case RTLCResetAll:
             return RTLCProfileKeys();
     }
@@ -265,12 +267,12 @@ static NSString *RTLCResetTitle(RTLCResetScope scope) {
     return @"";
 }
 
-typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTLCTimingDouble };
+typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTLCTimingDouble, RTLCTimingDrag };
 
-static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 55 : 15; }
-static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 1000 : kind == RTLCTimingHold ? 150 : 45; }
+static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 70 : kind == RTLCTimingDrag ? 25 : 15; }
+static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 800 : kind == RTLCTimingHold ? 150 : 45; }
 static NSInteger RTLCTimingDefault(RTLCTimingKind kind) {
-    return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100) : lround(RTLCDoubleTapInterval * 100);
+    return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100) : kind == RTLCTimingDrag ? lround(RTLCHoldDuration * 100) : lround(RTLCDoubleTapInterval * 100);
 }
 static NSInteger RTLCTimingStep(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 100 : 5; }
 static NSInteger RTLCTimingClamp(RTLCTimingKind kind, NSInteger value) {
@@ -279,6 +281,7 @@ static NSInteger RTLCTimingClamp(RTLCTimingKind kind, NSInteger value) {
 }
 static NSString *RTLCTimingTitle(RTLCTimingKind kind) {
     if (kind == RTLCTimingIdle) return RTLCText(@"收起延时", @"Retraction Delay", @"收起延遲", @"収納までの時間", @"접기 대기 시간");
+    if (kind == RTLCTimingDrag) return RTLCText(@"拖动解锁时长", @"Hold to Drag", @"拖動解鎖時間", @"ドラッグ開始まで", @"드래그 잠금 해제 시간");
     if (kind == RTLCTimingHold) return RTLCText(@"长按时长", @"Hold Duration", @"長按時間", @"長押し時間", @"길게 누르는 시간");
     return RTLCText(@"双击间隔", @"Double-Tap Interval", @"雙擊間隔", @"ダブルタップ間隔", @"두 번 탭 간격");
 }
@@ -289,7 +292,7 @@ static NSString *RTLCTimingCompactDigits(NSInteger value) {
     return value % 100 ? RTLCTimingDigits(value) : [NSString stringWithFormat:@"%ld", (long)(value / 100)];
 }
 static NSString *RTLCTimingValue(NSInteger value) {
-    return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s", @"%@ 秒", @"%@ 秒", @"%@초"), RTLCTimingCompactDigits(value)];
+    return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s", @"%@ 秒", @"%@ 秒", @"%@초"), RTLCTimingDigits(value)];
 }
 
 @interface RTLCTimingPicker : UIViewController <UIPickerViewDataSource, UIPickerViewDelegate, UIPopoverPresentationControllerDelegate>
@@ -345,12 +348,14 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic, copy) BOOL (^onSharingChange)(BOOL globalSwitch, BOOL enabled);
 @property(nonatomic) float activeThumbPercent;
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
-@property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble;
+@property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
+@property(nonatomic) BOOL globalEditAcknowledged, noticeVisible;
+@property(nonatomic, copy) void (^onDepthChange)(NSInteger depth);
 @property(nonatomic, copy) void (^onTimingChange)(RTLCTimingKind kind, NSInteger value);
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
 @property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
-@property(nonatomic, copy) NSArray<UILabel *> *captureFooterLabels, *gestureFooterLabels;
+@property(nonatomic, copy) NSArray<UILabel *> *captureFooterLabels, *behaviorFooterLabels;
 @property(nonatomic) CGFloat footerAlignmentTableWidth;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *footerLeadingBySection;
 @property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
@@ -359,13 +364,15 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 - (void)refreshTimingRows;
 - (void)openTimingPicker:(UIButton *)chip;
-- (void)refreshGestureFooter;
+- (void)refreshBehaviorFooter;
+- (void)updateDepthButton:(UIButton *)button;
 - (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing idleWasOn:(BOOL)idleWasOn resetting:(BOOL)resetting;
 @end
 
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.noticeVisible = [self showsGlobalNotice];
     self.tableView.estimatedSectionFooterHeight = 0;
     self.title = RTLCText(@"侧键设置", @"Edge Button Settings", @"側鍵設定", @"サイドボタンの設定", @"사이드 버튼 설정");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
@@ -378,18 +385,71 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     if (self.onDismiss) self.onDismiss();
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 6; }
+- (BOOL)showsGlobalNotice {
+    return self.sharingEnabled && !self.sharingExcluded && !self.globalEditAcknowledged;
+}
+- (void)refreshGlobalNotice {
+    BOOL visible = [self showsGlobalNotice];
+    if (self.noticeVisible == visible) return;
+    self.noticeVisible = visible;
+    [UIView performWithoutAnimation:^{ [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone]; }];
+}
+- (void)acknowledgeGlobalEdit {
+    if (![self showsGlobalNotice]) return;
+    self.globalEditAcknowledged = YES;
+    [self refreshGlobalNotice];
+}
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    if (section != 0 || ![self showsGlobalNotice]) return nil;
+    UITableViewHeaderFooterView *header = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
+    UILabel *note = [UILabel new];
+    note.numberOfLines = 0;
+    note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    note.adjustsFontForContentSizeCategory = YES;
+    note.textColor = UIColor.secondaryLabelColor;
+    note.text = RTLCText(@"改动会同步到全局，也会保留在此 App。", @"Changes update global settings and are kept for this app.", @"修改會同步到全域，也會保留在此 App。", @"変更は共通設定に反映され、このアプリにも保存されます。", @"변경 사항은 전역 설정에 반영되며 이 앱에도 저장됩니다.");
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
+    style.title = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
+    style.titleLineBreakMode = NSLineBreakByWordWrapping;
+    button.configuration = style;
+    [button addTarget:self action:@selector(acknowledgeGlobalEdit) forControlEvents:UIControlEventPrimaryActionTriggered];
+    [button setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[note, button]];
+    stack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 6;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [header.contentView addSubview:stack];
+    UILayoutGuide *m = header.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:m.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:m.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:m.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:m.bottomAnchor],
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+    return header;
+}
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 1) return RTLCText(@"侧键行为", @"Edge Button Behavior", @"側鍵行為", @"サイドボタンの動作", @"사이드 버튼 동작");
+    if (section == 2) return RTLCText(@"进入设置方式", @"Open Settings", @"開啟設定的方式", @"設定を開く", @"설정 열기");
+    if (section == 3) return RTLCText(@"全局设置", @"Global Settings", @"全域設定", @"共通設定", @"전역 설정");
+    return nil;
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 7; }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     // An actual zero asks the table to fall back to the grouped header height.
-    return section == 0 ? CGFLOAT_MIN : UITableViewAutomaticDimension;
+    return section == 0 && ![self showsGlobalNotice] ? CGFLOAT_MIN : UITableViewAutomaticDimension;
 }
 - (CGFloat)tableView:(UITableView *)tableView estimatedHeightForHeaderInSection:(NSInteger)section {
-    return section == 0 ? CGFLOAT_MIN : tableView.estimatedSectionHeaderHeight;
+    return section == 0 && ![self showsGlobalNotice] ? CGFLOAT_MIN : tableView.estimatedSectionHeaderHeight;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 3) return self.sharingEnabled ? 2 : 1;
-    if (section == 1) return self.idleRetraction ? 5 : 4;
-    if (section == 4) return RTLCResetAll;
+    if (section == 1) return self.idleRetraction ? 5 : 3;
+    if (section == 2) return 2;
+    if (section == 5) return RTLCResetAll;
     return section == 0 ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
@@ -404,18 +464,18 @@ static NSString *RTLCTimingValue(NSInteger value) {
                 @"目前的 LiveContainer 環境不支援跨 App 共享設定。",
                 @"この LiveContainer 環境ではアプリ間で設定を共有できません。",
                 @"현재 LiveContainer 환경에서는 앱 간 설정 공유가 지원되지 않습니다.");
-        return RTLCText(@"开启后，以当前 App 的设置和位置为准。关闭后各 App 恢复独立设置，你在当前 App 改过的项目会保留。",
-                @"When enabled, sharing starts with this app’s settings and position. Turn it off to restore each app’s own settings. Changes you made in this app are kept.",
-                @"開啟後，以目前 App 的設定和位置為準。關閉後，各 App 會恢復個別設定，你在目前 App 修改過的項目會保留。",
-                @"オンにすると、このアプリの設定と位置が共有されます。オフにすると、各アプリの個別設定に戻ります。このアプリで変更した項目は保持されます。",
-                @"켜면 현재 앱의 설정과 위치가 공유됩니다. 끄면 각 앱의 개별 설정으로 돌아가며, 현재 앱에서 변경한 항목은 유지됩니다.");
+        return RTLCText(@"开启时，以此 App 的设置和位置作为全局设置。关闭后，各 App 恢复独立设置；手动改过的项目只保留在当时操作的 App 中。\n\n排除此 App 后，它会使用自己的设置和位置。取消排除后，它会重新使用当前的全局设置和位置。",
+            @"When enabled, global settings start with this app’s settings and position. Turning them off restores each app’s own settings; manual changes are kept only in the app where they were made.\n\nAn excluded app uses its own settings and position. Removing the exclusion restores the current global settings and position.",
+            @"開啟時，以此 App 的設定和位置作為全域設定。關閉後，各 App 恢復個別設定；手動修改的項目只保留在當時操作的 App 中。\n\n排除此 App 後，它會使用自己的設定和位置。取消排除後，它會重新使用目前的全域設定和位置。",
+            @"オンにすると、このアプリの設定と位置が共通設定になります。オフにすると各アプリの個別設定に戻り、手動変更は操作したアプリだけに残ります。\n\n除外したアプリは個別の設定と位置を使います。除外を解除すると、現在の共通設定と位置を再び使います。",
+            @"켜면 이 앱의 설정과 위치가 전역 설정의 기준이 됩니다. 끄면 앱별 설정으로 돌아가며 직접 변경한 항목은 변경한 앱에만 남습니다.\n\n제외한 앱은 자체 설정과 위치를 사용합니다. 제외를 해제하면 현재 전역 설정과 위치를 다시 사용합니다.");
     }
-    if (section == 4) return RTLCText(@"仅恢复所选类别。若当前 App 正在使用全局设置，也会同步重置该类别的共享设置。",
+    if (section == 5) return RTLCText(@"仅恢复所选类别。若当前 App 正在使用全局设置，也会同步重置该类别的共享设置。",
             @"Resets only the selected category. If this app is using global settings, that category’s shared values are reset too.",
             @"僅恢復所選類別。若目前 App 正在使用全域設定，也會同步重置該類別的共享設定。",
             @"選んだカテゴリだけを初期設定に戻します。このアプリが共通設定を使用している場合は、そのカテゴリの共有設定もリセットされます。",
             @"선택한 범주만 재설정합니다. 현재 앱에서 전역 설정을 사용 중이면 해당 범주의 공유 설정도 재설정됩니다.");
-    if (section == 5) {
+    if (section == 6) {
         NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
                 @"Restores all default edge button settings and the position for this app, turns off global settings, and clears the exclusion list. Other apps’ individual settings are unchanged.",
                 @"將目前 App 的所有側鍵設定和位置恢復預設，關閉全域設定並清空排除清單，不影響其他 App 的個別設定。",
@@ -433,36 +493,35 @@ static NSString *RTLCTimingValue(NSInteger value) {
         label.accessibilityElementsHidden = !visible;
     }
 }
-- (void)refreshGestureFooter {
-    for (NSUInteger index = 0; index < self.gestureFooterLabels.count; ++index) {
-        BOOL visible = index == (NSUInteger)self.doubleTapSettings;
-        self.gestureFooterLabels[index].alpha = visible ? 1 : 0;
-        self.gestureFooterLabels[index].accessibilityElementsHidden = !visible;
+- (void)refreshBehaviorFooter {
+    NSUInteger selected = (self.islandAvoidance ? 2 : 0) + (self.idleRetraction ? 1 : 0);
+    for (NSUInteger i = 0; i < self.behaviorFooterLabels.count; ++i) {
+        self.behaviorFooterLabels[i].alpha = i == selected ? 1 : 0;
+        self.behaviorFooterLabels[i].accessibilityElementsHidden = i != selected;
     }
 }
 - (NSArray<NSString *> *)footerMessagesForSection:(NSInteger)section {
     if (section == 1) {
-        NSString *common = RTLCText(@"开启闲置收起后，侧键会在设定时间后部分收起。开启横屏避让后，横屏时会停靠到灵动岛对侧，切回竖屏恢复原位。",
-                @"With idle retraction enabled, the button tucks in after the selected delay. With landscape avoidance enabled, it docks opposite the Dynamic Island in landscape and returns to its saved position in portrait.",
-                @"開啟閒置收起後，側鍵會在設定時間後部分收起。開啟橫向避讓後，橫向時會停靠在動態島對側，切回直向時恢復原位。",
-                @"自動収納をオンにすると、設定した時間が過ぎたあとにボタンが一部収納されます。横向きでの回避をオンにすると、横向きでは Dynamic Island の反対側に移動し、縦向きに戻すと元の位置に戻ります。",
-                @"대기 시 자동 접기를 켜면 설정한 시간이 지난 뒤 버튼이 일부 접힙니다. 가로 화면에서 피하기를 켜면 버튼은 가로 화면에서 Dynamic Island 반대쪽에 배치되고 세로 화면으로 돌아오면 원래 위치로 복귀합니다.");
-        return @[
-            [common stringByAppendingString:RTLCText(@" 按住侧键达到设定时长后，原地松手即可打开设置。",
-                    @" Hold the edge button in place for the selected duration, then release to open settings.",
-                    @" 按住側鍵達到設定時間後，在原處放開即可開啟設定。",
-                    @" サイドボタンを指定した時間だけ長押しし、その場で指を放すと設定が開きます。",
-                    @" 설정한 시간만큼 사이드 버튼을 움직이지 않고 누른 뒤 손을 떼면 설정이 열립니다.")],
-            [common stringByAppendingString:RTLCText(@" 在设定间隔内双击侧键打开设置；单击需等待该间隔结束后再返回。",
-                    @" Double-tap within the selected interval to open settings. A single tap waits for that interval to end before returning.",
-                    @" 在設定間隔內點側鍵兩下即可開啟設定；點一下會等到間隔結束再返回。",
-                    @" 設定した間隔内にサイドボタンをダブルタップすると設定が開きます。シングルタップでは、その間隔が過ぎてから戻ります。",
-                    @" 설정한 간격 안에 사이드 버튼을 두 번 탭하면 설정이 열립니다. 한 번만 탭하면 그 간격이 끝난 뒤 돌아갑니다.")]
-        ];
+        NSString *drag = RTLCText(@"按住侧键，轻震后即可拖动。", @"Hold the edge button until it taps, then drag.", @"按住側鍵，輕震後即可拖動。", @"サイドボタンを長押しし、軽く振動したらドラッグできます。", @"사이드 버튼을 길게 눌러 가볍게 진동하면 드래그할 수 있습니다.");
+        NSArray *landscape = @[
+            RTLCText(@"横屏避让已关闭。侧键在横屏时不会为了避让灵动岛而自动换边。", @"Landscape avoidance is off. The button won’t move to avoid the Dynamic Island.", @"橫向避讓已關閉。側鍵不會為了避開動態島而自動換邊。", @"横向きでの回避はオフです。Dynamic Island を避けるための自動移動は行いません。", @"가로 화면에서 피하기가 꺼져 있습니다. Dynamic Island를 피하기 위해 자동으로 이동하지 않습니다."),
+            RTLCText(@"开启横屏避让后，侧键在横屏时会停靠到灵动岛对侧，回到竖屏后恢复原位。", @"With landscape avoidance on, the button docks opposite the Dynamic Island in landscape and returns in portrait.", @"開啟橫向避讓後，側鍵會停靠到動態島對側，回到直向後恢復原位。", @"横向きでの回避をオンにすると、横向きでは Dynamic Island の反対側に移動し、縦向きで元の位置に戻ります。", @"가로 화면에서 피하기를 켜면 가로 화면에서 Dynamic Island 반대쪽에 배치되고 세로 화면에서 원래 위치로 돌아갑니다.")];
+        NSArray *idle = @[
+            RTLCText(@"闲置收起已关闭。侧键不会向屏幕边缘缩进，静止不透明度仍会生效。", @"Idle retraction is off. The button won’t tuck into the edge; idle opacity still applies.", @"閒置收起已關閉。側鍵不會縮進螢幕邊緣，靜止不透明度仍會生效。", @"自動収納はオフです。ボタンは収納されませんが、待機時の不透明度は適用されます。", @"대기 시 자동 접기가 꺼져 있습니다. 버튼은 접히지 않지만 대기 중 불투명도는 적용됩니다."),
+            RTLCText(@"开启闲置收起后，侧键会在设定时间后部分收起。「浅」露出最多，「深」露出最少；三档都留一截可见，触摸范围不变。", @"When idle retraction is on, the button tucks in after the selected delay. Shallow shows the most and Deep the least. The touch area stays the same.", @"開啟閒置收起後，側鍵會在設定時間後部分收起。「淺」露出最多，「深」露出最少；觸控範圍不變。", @"自動収納をオンにすると、設定時間後に一部収納されます。「浅い」は最も多く、「深い」は最も少なく表示し、タッチ範囲は変わりません。", @"대기 시 자동 접기를 켜면 설정한 시간 뒤 일부 접힙니다. 얕게는 가장 많이, 깊게는 가장 적게 보이며 터치 영역은 그대로입니다.")];
+        NSMutableArray *messages = [NSMutableArray arrayWithCapacity:4];
+        for (NSString *rotation in landscape) for (NSString *retraction in idle)
+            [messages addObject:[NSString stringWithFormat:@"%@ %@\n\n%@", drag, rotation, retraction]];
+        return messages;
     }
-    if (section != 2) {
-        NSString *text = [self footerTextForSection:section];
-        return text ? @[text] : @[];
+    if (section == 2) return @[RTLCText(@"双击：在设定间隔内双击侧键即可打开设置。单击会等该间隔结束后再返回。\n\n长按松手：按住侧键达到设定时长后，原地松手即可打开设置。拖动过侧键就不会打开设置。",
+        @"Double-tap: Double-tap within the selected interval to open settings. A single tap waits for the interval to end before returning.\n\nHold and release: Hold the button in place for the selected duration, then release. Dragging the button won’t open settings.",
+        @"點兩下：在設定間隔內點側鍵兩下即可開啟設定。點一下會等到間隔結束再返回。\n\n長按放開：按住達到設定時間後在原處放開即可開啟設定。拖動側鍵不會開啟設定。",
+        @"ダブルタップ：設定した間隔内にダブルタップすると設定が開きます。シングルタップは間隔が過ぎてから戻ります。\n\n長押しして放す：指定時間だけ長押しし、その場で指を放すと設定が開きます。ドラッグすると開きません。",
+        @"두 번 탭: 설정한 간격 안에 두 번 탭하면 설정이 열립니다. 한 번만 탭하면 간격이 끝난 뒤 돌아갑니다.\n\n길게 눌렀다 떼기: 정해진 시간 동안 누른 뒤 그 자리에서 손을 떼면 설정이 열립니다. 드래그하면 열리지 않습니다.")];
+    if (section != 4) {
+        NSString *value = [self footerTextForSection:section];
+        return value ? @[value] : @[];
     }
     return @[
         RTLCText(@"默认关闭。开启后会尝试在截屏和录屏中隐藏侧键。",
@@ -521,8 +580,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
     for (UITableViewCell *cell in table.visibleCells) {
         NSIndexPath *path = [table indexPathForCell:cell];
         if (!path) continue;
-        BOOL standardRow = path.section != 0 && path.section < 4 &&
-                           !(path.section == 1 && path.row == (self.idleRetraction ? 3 : 2));
+        BOOL standardRow = path.section != 0 && path.section < 5 &&
+                           !(path.section == 2 && path.row == 0);
         UILayoutGuide *guide = (standardRow ? [self titleGuideInView:cell.contentView] : nil)
                                ?: cell.contentView.layoutMarginsGuide;
         if (!guide.owningView || CGRectIsEmpty(guide.layoutFrame)) continue;
@@ -584,12 +643,12 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [labels addObject:label];
     }
     // Keep the height of the longest status while showing just the current one.
-    if (section == 2) {
+    if (section == 4) {
         self.captureFooterLabels = labels;
         [self refreshCaptureFooter];
     } else if (section == 1) {
-        self.gestureFooterLabels = labels;
-        [self refreshGestureFooter];
+        self.behaviorFooterLabels = labels;
+        [self refreshBehaviorFooter];
     }
     return footer;
 }
@@ -862,12 +921,11 @@ static NSString *RTLCTimingValue(NSInteger value) {
                 if (panel.onSettingsGestureChange) panel.onSettingsGestureChange(doubleTap);
                 [panel updateSettingsGestureButton:weakButton];
                 [panel refreshTimingRows];
-                [panel refreshGestureFooter];
             }];
         item.state = self.doubleTapSettings == doubleTap ? UIMenuElementStateOn : UIMenuElementStateOff;
         return item;
     };
-    button.menu = [UIMenu menuWithTitle:@"" children:@[option(NO), option(YES)]];
+    button.menu = [UIMenu menuWithTitle:@"" children:@[option(YES), option(NO)]];
     NSString *value = RTLCSettingsGestureTitle(self.doubleTapSettings);
     UIButtonConfiguration *configuration = button.configuration;
     configuration.title = value;
@@ -877,9 +935,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
 
 }
 
-- (NSInteger)settingsModeRow { return self.idleRetraction ? 3 : 2; }
 - (NSInteger)valueForTimingKind:(RTLCTimingKind)kind {
-    return kind == RTLCTimingIdle ? self.idleDelay : kind == RTLCTimingHold ? self.settingsHold : self.settingsDouble;
+    return kind == RTLCTimingIdle ? self.idleDelay : kind == RTLCTimingHold ? self.settingsHold : kind == RTLCTimingDrag ? self.dragHold : self.settingsDouble;
 }
 - (void)configureTimingCell:(UITableViewCell *)cell kind:(RTLCTimingKind)kind {
     if (!cell) return;
@@ -911,7 +968,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     style.baseForegroundColor = UIColor.labelColor;
     style.baseBackgroundColor = UIColor.tertiaryLabelColor;
     style.contentInsets = NSDirectionalEdgeInsetsMake(6, 13, 6, 13);
-    style.attributedTitle = [[NSAttributedString alloc] initWithString:RTLCTimingCompactDigits(value)
+    style.attributedTitle = [[NSAttributedString alloc] initWithString:RTLCTimingDigits(value)
                                                           attributes:@{NSFontAttributeName: font}];
     chip.configuration = style;
     chip.tag = kind;
@@ -922,13 +979,14 @@ static NSString *RTLCTimingValue(NSInteger value) {
     [cell setNeedsLayout];
 }
 - (void)refreshTimingRows {
+    [self configureTimingCell:[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]] kind:RTLCTimingDrag];
     if (self.idleRetraction)
-        [self configureTimingCell:[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]] kind:RTLCTimingIdle];
-    NSIndexPath *path = [NSIndexPath indexPathForRow:[self settingsModeRow] + 1 inSection:1];
+        [self configureTimingCell:[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:1]] kind:RTLCTimingIdle];
+    NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:2];
     [self configureTimingCell:[self.tableView cellForRowAtIndexPath:path] kind:self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold];
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
-    BOOL timing = path.section == 1 && ((self.idleRetraction && path.row == 1) || path.row == [self settingsModeRow] + 1);
+    BOOL timing = (path.section == 1 && (path.row == 0 || path.row == 3)) || (path.section == 2 && path.row == 1);
     return timing ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -948,6 +1006,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
         RTLCSettingsController *panel = weakPanel;
         if (!panel || value == [panel valueForTimingKind:kind]) return;
         if (kind == RTLCTimingIdle) panel.idleDelay = value;
+        else if (kind == RTLCTimingDrag) panel.dragHold = value;
         else if (kind == RTLCTimingHold) panel.settingsHold = value;
         else panel.settingsDouble = value;
         if (panel.onTimingChange) panel.onTimingChange(kind, value);
@@ -971,16 +1030,60 @@ static NSString *RTLCTimingValue(NSInteger value) {
     popover.permittedArrowDirections = (UIPopoverArrowDirection)0;
     [self presentViewController:chooser animated:YES completion:nil];
 }
+- (NSString *)titleForDepth:(NSInteger)depth {
+    if (depth == 0) return RTLCText(@"浅", @"Shallow", @"淺", @"浅い", @"얕게");
+    if (depth == 2) return RTLCText(@"深", @"Deep", @"深", @"深い", @"깊게");
+    return RTLCText(@"标准", @"Standard", @"標準", @"標準", @"표준");
+}
+- (void)updateDepthButton:(UIButton *)button {
+    if (!button) return;
+    NSMutableArray *actions = [NSMutableArray arrayWithCapacity:3];
+    __weak RTLCSettingsController *weakSelf = self;
+    __weak UIButton *weakButton = button;
+    for (NSInteger depth = 0; depth < 3; ++depth) {
+        UIAction *item = [UIAction actionWithTitle:[self titleForDepth:depth] image:nil identifier:nil
+            handler:^(__kindof UIAction *action) {
+                RTLCSettingsController *panel = weakSelf;
+                if (!panel || panel.idleDepth == depth) return;
+                panel.idleDepth = depth;
+                if (panel.onDepthChange) panel.onDepthChange(depth);
+                [panel updateDepthButton:weakButton];
+            }];
+        item.state = self.idleDepth == depth ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:item];
+    }
+    UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
+    style.title = [self titleForDepth:self.idleDepth];
+    style.baseForegroundColor = UIColor.secondaryLabelColor;
+    style.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
+    style.imagePlacement = NSDirectionalRectEdgeTrailing;
+    style.imagePadding = 5;
+    button.configuration = style;
+    button.menu = [UIMenu menuWithTitle:@"" children:actions];
+    button.showsMenuAsPrimaryAction = YES;
+    button.accessibilityValue = style.title;
+    [button sizeToFit];
+}
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == 0) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == 1 && ((self.idleRetraction && path.row == 1) || path.row == [self settingsModeRow] + 1)) {
-        RTLCTimingKind kind = path.row == 1 ? RTLCTimingIdle : self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold;
+    if ((path.section == 1 && (path.row == 0 || path.row == 3)) || (path.section == 2 && path.row == 1)) {
+        RTLCTimingKind kind = path.section == 1 ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle) : (self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
         [self configureTimingCell:cell kind:kind];
         return cell;
     }
-    if (path.section == 1 && path.row == [self settingsModeRow]) {
+    if (path.section == 1 && path.row == 4) {
+        content.text = RTLCText(@"收起深度", @"Retraction Depth", @"收起深度", @"収納の深さ", @"접기 깊이");
+        UIButton *depth = [UIButton buttonWithType:UIButtonTypeSystem];
+        depth.accessibilityLabel = content.text;
+        [self updateDepthButton:depth];
+        cell.accessoryView = depth;
+        cell.contentConfiguration = content;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if (path.section == 2 && path.row == 0) {
         UILabel *label = [UILabel new];
         label.text = RTLCText(@"进入设置方式", @"Open Settings With", @"開啟設定的方式", @"設定を開く方法", @"설정 열기 방식");
         label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -1030,8 +1133,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
-    if (path.section >= 4) {
-        RTLCResetScope scope = path.section == 5 ? RTLCResetAll : (RTLCResetScope)path.row;
+    if (path.section >= 5) {
+        RTLCResetScope scope = path.section == 6 ? RTLCResetAll : (RTLCResetScope)path.row;
         content.text = RTLCResetTitle(scope);
         content.textProperties.color = UIColor.clearColor;
         cell.contentConfiguration = content;
@@ -1062,13 +1165,13 @@ static NSString *RTLCTimingValue(NSInteger value) {
         return cell;
     } else {
         UISwitch *toggle = [UISwitch new];
-        toggle.tag = path.section == 3 ? 3 + path.row : path.section == 2 ? 2 : (path.row == 0 ? 0 : 1);
+        toggle.tag = path.section == 3 ? 3 + path.row : path.section == 4 ? 2 : (path.row == 2 ? 0 : 1);
         if (toggle.tag == 3) {
             content.text = RTLCText(@"统一所有 App 的设置与位置", @"Share Settings and Position", @"共享設定與位置", @"設定と位置を共有", @"설정 및 위치 공유");
             toggle.on = self.sharingEnabled;
             toggle.enabled = self.sharingAvailable;
         } else if (toggle.tag == 4) {
-            content.text = RTLCText(@"仅排除此 App", @"Exclude This App", @"僅排除此 App", @"このアプリのみ除外", @"이 앱만 제외");
+            content.text = RTLCText(@"排除此 App", @"Exclude This App", @"排除此 App", @"このアプリを除外", @"이 앱 제외");
             toggle.on = self.sharingExcluded;
         } else if (toggle.tag == 0) {
             content.text = RTLCText(@"闲置收起", @"Idle Retraction", @"閒置收起", @"待機時に収納", @"대기 시 자동 접기");
@@ -1108,15 +1211,16 @@ static NSString *RTLCTimingValue(NSInteger value) {
         BOOL previous = self.idleRetraction;
         self.idleRetraction = sender.isOn;
         if (previous != self.idleRetraction) {
-            NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:1];
+            NSArray *paths = @[[NSIndexPath indexPathForRow:3 inSection:1], [NSIndexPath indexPathForRow:4 inSection:1]];
             [UIView performWithoutAnimation:^{
-                if (self.idleRetraction) [self.tableView insertRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
-                else [self.tableView deleteRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+                if (self.idleRetraction) [self.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
+                else [self.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
             }];
         }
     }
     else if (sender.tag == 1) self.islandAvoidance = sender.isOn;
     else self.captureRequested = sender.isOn;
+    [self refreshBehaviorFooter];
     [self commitSettings];
 }
 - (void)syncVisibleSettingSwitch:(BOOL)value section:(NSInteger)section row:(NSInteger)row {
@@ -1134,9 +1238,9 @@ static NSString *RTLCTimingValue(NSInteger value) {
                 else [self.tableView deleteRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
             }
             if (self.idleRetraction != idleWasOn) {
-                NSIndexPath *delay = [NSIndexPath indexPathForRow:1 inSection:1];
-                if (self.idleRetraction) [self.tableView insertRowsAtIndexPaths:@[delay] withRowAnimation:UITableViewRowAnimationNone];
-                else [self.tableView deleteRowsAtIndexPaths:@[delay] withRowAnimation:UITableViewRowAnimationNone];
+                NSArray *paths = @[[NSIndexPath indexPathForRow:3 inSection:1], [NSIndexPath indexPathForRow:4 inSection:1]];
+                if (self.idleRetraction) [self.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
+                else [self.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
             }
             [self.tableView endUpdates];
         }
@@ -1145,18 +1249,24 @@ static NSString *RTLCTimingValue(NSInteger value) {
             if (resetting || slider.isTracking) [self resetVisibleAppearanceSlider:row];
             [self updateAppearanceControls:row synchronizeSlider:YES];
         }
-        [self syncVisibleSettingSwitch:self.idleRetraction section:1 row:0];
-        [self syncVisibleSettingSwitch:self.islandAvoidance section:1 row:self.idleRetraction ? 2 : 1];
-        NSIndexPath *modePath = [NSIndexPath indexPathForRow:[self settingsModeRow] inSection:1];
+        [self syncVisibleSettingSwitch:self.idleRetraction section:1 row:2];
+        [self syncVisibleSettingSwitch:self.islandAvoidance section:1 row:1];
+        NSIndexPath *modePath = [NSIndexPath indexPathForRow:0 inSection:2];
         UITableViewCell *modeCell = [self.tableView cellForRowAtIndexPath:modePath];
         [self updateSettingsGestureButton:(UIButton *)[modeCell.contentView viewWithTag:RTLCSettingsGestureButtonTag]];
         [self refreshTimingRows];
-        [self refreshGestureFooter];
-        [self syncVisibleSettingSwitch:self.captureRequested section:2 row:0];
+        if (self.idleRetraction) {
+            UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:1]];
+            [self updateDepthButton:(UIButton *)cell.accessoryView];
+        }
+        [self refreshBehaviorFooter];
+        [self syncVisibleSettingSwitch:self.captureRequested section:4 row:0];
         [self syncVisibleSettingSwitch:self.sharingEnabled section:3 row:0];
         if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:3 row:1];
         [self.tableView layoutIfNeeded];
     }];
+    if (!self.sharingEnabled || self.sharingExcluded) self.globalEditAcknowledged = NO;
+    [self refreshGlobalNotice];
 }
 - (void)restoreDefaults:(UIButton *)sender {
     if (self.onReset && self.onReset((RTLCResetScope)sender.tag)) return;
@@ -1193,7 +1303,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) int blockedDockSide;
 @property(nonatomic) CGFloat landscapeFraction;
 @property(nonatomic) BOOL idleRetraction;
-@property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble;
+@property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
 @property(nonatomic) BOOL islandAvoidance;
 @property(nonatomic, weak) UINavigationController *settingsPanel;
 @property(nonatomic) BOOL captureRequested;
@@ -1248,11 +1358,13 @@ static char RTLCGeometryContext;
     _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
     _idleRetraction = (RTLCProfileNumber(profile, RTLCIdleKey) ?: @YES).boolValue;
     _idleDelay = RTLCTimingClamp(RTLCTimingIdle, (RTLCProfileNumber(profile, RTLCIdleDelayKey) ?: @(RTLCTimingDefault(RTLCTimingIdle))).integerValue);
+    _dragHold = RTLCTimingClamp(RTLCTimingDrag, (RTLCProfileNumber(profile, RTLCDragHoldKey) ?: @(RTLCTimingDefault(RTLCTimingDrag))).integerValue);
+    _idleDepth = MAX(0, MIN(2, (RTLCProfileNumber(profile, RTLCIdleDepthKey) ?: @1).integerValue));
     _settingsHold = RTLCTimingClamp(RTLCTimingHold, (RTLCProfileNumber(profile, RTLCSettingsHoldKey) ?: @(RTLCTimingDefault(RTLCTimingHold))).integerValue);
     _settingsDouble = RTLCTimingClamp(RTLCTimingDouble, (RTLCProfileNumber(profile, RTLCSettingsDoubleKey) ?: @(RTLCTimingDefault(RTLCTimingDouble))).integerValue);
     _islandAvoidance = (RTLCProfileNumber(profile, RTLCIslandKey) ?: @YES).boolValue;
     _captureRequested = [RTLCProfileNumber(profile, RTLCCaptureKey) boolValue];
-    _doubleTapSettings = [RTLCProfileNumber(profile, RTLCSettingsGestureKey) boolValue];
+    _doubleTapSettings = (RTLCProfileNumber(profile, RTLCSettingsGestureKey) ?: @YES).boolValue;
     [self updateSettingsAccessibilityHint];
     NSNumber *size = RTLCProfileNumber(profile, RTLCSizeKey), *opacity = RTLCProfileNumber(profile, RTLCOpacityKey);
     NSInteger previousSize = size ? RTLCSizePercent(size.doubleValue) : 100;
@@ -1284,6 +1396,7 @@ static char RTLCGeometryContext;
         RTLCIdleKey: @(self.idleRetraction), RTLCIslandKey: @(self.islandAvoidance), RTLCCaptureKey: @(self.captureRequested),
         RTLCSettingsGestureKey: @(self.doubleTapSettings), RTLCIdleDelayKey: @(self.idleDelay),
         RTLCSettingsHoldKey: @(self.settingsHold), RTLCSettingsDoubleKey: @(self.settingsDouble),
+        RTLCDragHoldKey: @(self.dragHold), RTLCIdleDepthKey: @(self.idleDepth),
         RTLCSizePercentKey: @(self.sizePercent), RTLCActivePercentKey: @(self.activePercent), RTLCIdlePercentKey: @(self.idlePercent)} mutableCopy];
     if (!self.usesDefaultDockHeight) profile[self.legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey] = @(self.fraction);
     return profile;
@@ -1306,6 +1419,8 @@ static char RTLCGeometryContext;
     panel.sharingExcluded = RTLCSharedExcluded(state, self.sharedAppID);
     panel.idleRetraction = self.idleRetraction;
     panel.idleDelay = self.idleDelay;
+    panel.dragHold = self.dragHold;
+    panel.idleDepth = self.idleDepth;
     panel.settingsHold = self.settingsHold;
     panel.settingsDouble = self.settingsDouble;
     panel.islandAvoidance = self.islandAvoidance;
@@ -1763,7 +1878,8 @@ static char RTLCGeometryContext;
         [UIView performWithoutAnimation:apply];
         return;
     }
-    [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
+    if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
+    else [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
     if (!self.tracking && (self.idleRetraction || idle < self.activePercent)) {
         NSTimeInterval delay = (self.idleRetraction ? self.idleDelay : RTLCTimingDefault(RTLCTimingIdle)) / 100.0;
         [self performSelector:@selector(rest) withObject:nil afterDelay:delay];
@@ -1775,16 +1891,20 @@ static char RTLCGeometryContext;
     BOOL leading = [self visibleDockLeading];
     CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
     BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], leading) > 0;
-    [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
+    void (^apply)(void) = ^{
         self.carrier.alpha = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent) / 100.0;
         if (!self.idleRetraction) return;
         self.edgeHighlight.alpha = island ? 0.06 : 0.15;
         // Transform only the visual layer. The center and hit rectangle stay put.
-        if (!UIAccessibilityIsReduceMotionEnabled()) {
-            CGFloat offset = island ? 3 : 6;
-            self.carrier.transform = CGAffineTransformMakeTranslation(leading ? -offset : offset, 0);
-        }
-    } completion:nil];
+        CGRect face = CGRectMake(self.carrier.center.x - CGRectGetWidth(self.carrier.bounds) / 2, 0,
+                                 CGRectGetWidth(self.carrier.bounds), 0);
+        CGFloat exposed = leading ? CGRectGetMaxX(face) - CGRectGetMinX(self.bounds)
+                                  : CGRectGetMaxX(self.bounds) - CGRectGetMinX(face);
+        CGFloat offset = MIN(3.0 * (self.idleDepth + 1), MAX(0, exposed - 3));
+        self.carrier.transform = CGAffineTransformMakeTranslation(leading ? -offset : offset, 0);
+    };
+    if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
+    else [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:apply completion:nil];
 }
 - (void)pressIn {
     if (UIAccessibilityIsReduceMotionEnabled()) return;
@@ -1891,6 +2011,7 @@ static char RTLCGeometryContext;
     if (touch.state == UIGestureRecognizerStateBegan) {
         BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
         g.settingsDuration = self.settingsHold / 100.0;
+        g.holdDuration = self.dragHold / 100.0;
         touch.input = g;
         [self clearPendingTap];
         self.completingSettingsDoubleTap = self.doubleTapSettings && second;
@@ -1898,7 +2019,7 @@ static char RTLCGeometryContext;
         self.holdFired = NO;
         [self.holdFeedback prepare];
         [self.tapFeedback prepare];
-        [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:RTLCHoldDuration
+        [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:g.holdDuration
                       inModes:@[NSRunLoopCommonModes]];
         if (!self.doubleTapSettings) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration
                       inModes:@[NSRunLoopCommonModes]];
@@ -1981,6 +2102,11 @@ static char RTLCGeometryContext;
         overlay.doubleTapSettings = doubleTap;
         [overlay persistProfilePatch:@{RTLCSettingsGestureKey: @(doubleTap)} local:YES];
     };
+    panel.onDepthChange = ^(NSInteger depth) {
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        [overlay persistProfilePatch:@{RTLCIdleDepthKey: @(depth)} local:YES];
+        overlay.idleDepth = depth;
+    };
     panel.onTimingChange = ^(RTLCTimingKind kind, NSInteger value) {
         RTLCEdgeOverlay *overlay = weakOverlay;
         if (!overlay) return;
@@ -1988,6 +2114,9 @@ static char RTLCGeometryContext;
         if (kind == RTLCTimingIdle) {
             overlay.idleDelay = value;
             key = RTLCIdleDelayKey;
+        } else if (kind == RTLCTimingDrag) {
+            overlay.dragHold = value;
+            key = RTLCDragHoldKey;
         } else if (kind == RTLCTimingHold) {
             overlay.settingsHold = value;
             key = RTLCSettingsHoldKey;
