@@ -304,7 +304,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 @end
 
-@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
+@interface RTLCSettingsController : UITableViewController <UISheetPresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
@@ -339,6 +339,38 @@ static NSString *RTLCTimingValue(NSInteger value) {
     self.title = RTLCText(@"侧键设置", @"Edge Button Settings");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
+}
+- (void)applyAppearanceBackground:(UITableViewCell *)cell sheet:(UISheetPresentationController *)sheet {
+    BOOL frosted = [sheet.selectedDetentIdentifier isEqualToString:UISheetPresentationControllerDetentIdentifierMedium] &&
+                   !UIAccessibilityIsReduceTransparencyEnabled();
+    if (!frosted) {
+        // nil restores the same grouped cell background used before the trial.
+        if (cell.backgroundConfiguration != nil) cell.backgroundConfiguration = nil;
+        return;
+    }
+    UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
+    background.backgroundColor = UIColor.clearColor;
+    background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+    cell.backgroundConfiguration = background;
+}
+- (void)refreshAppearanceBackgroundsForSheet:(UISheetPresentationController *)sheet {
+    [UIView performWithoutAnimation:^{
+        for (UITableViewCell *cell in self.tableView.visibleCells) {
+            NSIndexPath *path = [self.tableView indexPathForCell:cell];
+            if (path && path.section == 0) [self applyAppearanceBackground:cell sheet:sheet];
+        }
+    }];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self refreshAppearanceBackgroundsForSheet:self.navigationController.sheetPresentationController];
+}
+- (void)sheetPresentationControllerDidChangeSelectedDetentIdentifier:(UISheetPresentationController *)sheet {
+    [self refreshAppearanceBackgroundsForSheet:sheet];
+}
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == 0)
+        [self applyAppearanceBackground:cell sheet:self.navigationController.sheetPresentationController];
 }
 - (void)closeSettings {
     [self.view endEditing:YES];
@@ -1969,7 +2001,7 @@ static char RTLCGeometryContext;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
                                                   [UISheetPresentationControllerDetent largeDetent]];
     nav.sheetPresentationController.prefersGrabberVisible = YES;
-    nav.presentationController.delegate = panel;
+    nav.sheetPresentationController.delegate = panel;
     self.settingsPanel = nav;
     [self wake];
     if (feedback) [self.settingsFeedback selectionChanged];
