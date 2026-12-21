@@ -847,7 +847,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
         if (panel.onTimingChange) panel.onTimingChange(kind, value);
         [panel refreshTimingRows];
     };
-    chooser.preferredContentSize = CGSizeMake(208, 184);
+    chooser.preferredContentSize = CGSizeMake(160, 184);
     chooser.modalPresentationStyle = UIModalPresentationPopover;
     UIPopoverPresentationController *popover = chooser.popoverPresentationController;
     popover.delegate = chooser;
