@@ -16,6 +16,7 @@
 + (NSDictionary *)guestAppInfo;
 + (NSString *)lcGuestAppId;
 + (NSBundle *)lcMainBundle;
++ (instancetype)lcUserDefaults;
 @end
 
 static BOOL RTLCIsGuestApp(void) {
@@ -116,18 +117,30 @@ static NSString *RTLCText(NSString *zh, NSString *en, NSString *traditional, NSS
 }
 // Temporary read-only diagnostic for the test build. Do not use these values
 // for UI language selection until host and guest language choices are tested.
+static NSString *RTLCDiagnosticLanguage(id raw, NSString *missing) {
+    if ([raw isKindOfClass:NSArray.class]) raw = [raw firstObject];
+    if (![raw isKindOfClass:NSString.class]) return missing;
+    NSString *code = raw;
+    if (!code.length || code.length > 32) return missing;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"];
+    return [code rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound ? code : missing;
+}
 static NSString *RTLCPreviewLanguageDiagnostic(void) {
-    NSBundle *host = [NSUserDefaults respondsToSelector:@selector(lcMainBundle)] ? [NSUserDefaults lcMainBundle] : nil;
-    NSBundle *guest = NSBundle.mainBundle;
     NSString *missing = RTLCText(@"未读到", @"Unavailable", @"未讀到", @"取得できません", @"읽을 수 없음");
-    NSString *hostLanguage = host && host != guest ? (host.preferredLocalizations.firstObject ?: missing) : missing;
-    NSString *guestLanguage = guest.preferredLocalizations.firstObject ?: missing;
-    NSString *preferred = NSLocale.preferredLanguages.firstObject ?: missing;
-    return [NSString stringWithFormat:RTLCText(@"语言对照（仅测试）\nLiveContainer 资源：%@\n容器 App 资源：%@\niOS 首选（此进程）：%@",
-            @"Language check (test only)\nLiveContainer resources: %@\nGuest app resources: %@\niOS preference (this process): %@",
-            @"語言對照（僅供測試）\nLiveContainer 資源：%@\n容器 App 資源：%@\niOS 偏好語言（此程序）：%@",
-            @"言語の確認（テスト用）\nLiveContainer のリソース：%@\nゲストアプリのリソース：%@\niOS の優先言語（このプロセス）：%@",
-            @"언어 확인(테스트 전용)\nLiveContainer 리소스: %@\n게스트 앱 리소스: %@\niOS 선호 언어(이 프로세스): %@"),
+    NSUserDefaults *host = [NSUserDefaults respondsToSelector:@selector(lcUserDefaults)]
+        ? [NSUserDefaults lcUserDefaults] : nil;
+    NSDictionary *guest = [NSUserDefaults respondsToSelector:@selector(guestAppInfo)]
+        ? [NSUserDefaults guestAppInfo] : nil;
+    NSString *hostLanguage = host && host != NSUserDefaults.standardUserDefaults
+        ? RTLCDiagnosticLanguage([host objectForKey:@"AppleLanguages"], missing) : missing;
+    NSString *guestLanguage = RTLCDiagnosticLanguage(guest[@"LCSelectedLanguage"], missing);
+    NSString *preferred = RTLCDiagnosticLanguage(NSLocale.preferredLanguages, missing);
+    return [NSString stringWithFormat:RTLCText(@"语言对照（仅测试）\nLiveContainer 语言偏好：%@\n容器 App 指定语言：%@\n此进程首选语言：%@",
+            @"Language check (test only)\nLiveContainer preference: %@\nGuest app override: %@\nPreferred language in this process: %@",
+            @"語言對照（僅供測試）\nLiveContainer 語言偏好：%@\n容器 App 指定語言：%@\n此程序偏好語言：%@",
+            @"言語の確認（テスト用）\nLiveContainer の言語設定：%@\nゲストアプリの指定言語：%@\nこのプロセスの優先言語：%@",
+            @"언어 확인(테스트 전용)\nLiveContainer 언어 설정: %@\n게스트 앱의 지정 언어: %@\n이 프로세스의 선호 언어: %@"),
             hostLanguage, guestLanguage, preferred];
 }
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
