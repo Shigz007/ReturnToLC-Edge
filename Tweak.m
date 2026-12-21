@@ -410,17 +410,17 @@ static NSString *RTLCTimingValue(NSInteger value) {
                 @"オンにすると、このアプリの設定と位置が共有されます。オフにすると、各アプリの個別設定に戻ります。このアプリで変更した項目は保持されます。",
                 @"켜면 현재 앱의 설정과 위치가 공유됩니다. 끄면 각 앱의 개별 설정으로 돌아가며, 현재 앱에서 변경한 항목은 유지됩니다.");
     }
-    if (section == 4) return RTLCText(@"仅恢复所选类别。若当前 App 正在使用统一设置，也会同步重置该类别的共享设置。",
-            @"Resets only the selected category. If this app is using shared settings, that category’s shared values are reset too.",
-            @"僅恢復所選類別。若目前 App 正在使用統一設定，也會同步重置該類別的共享設定。",
-            @"選んだカテゴリだけを初期設定に戻します。このアプリが共有設定を使用している場合は、そのカテゴリの共有設定もリセットされます。",
-            @"선택한 범주만 재설정합니다. 현재 앱에서 공유 설정을 사용 중이면 해당 범주의 공유 설정도 재설정됩니다.");
+    if (section == 4) return RTLCText(@"仅恢复所选类别。若当前 App 正在使用全局设置，也会同步重置该类别的共享设置。",
+            @"Resets only the selected category. If this app is using global settings, that category’s shared values are reset too.",
+            @"僅恢復所選類別。若目前 App 正在使用全域設定，也會同步重置該類別的共享設定。",
+            @"選んだカテゴリだけを初期設定に戻します。このアプリが共通設定を使用している場合は、そのカテゴリの共有設定もリセットされます。",
+            @"선택한 범주만 재설정합니다. 현재 앱에서 전역 설정을 사용 중이면 해당 범주의 공유 설정도 재설정됩니다.");
     if (section == 5) {
-        NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭统一设置并清空排除名单，不影响其他 App 的独立设置。",
-                @"Restores all default edge button settings and the position for this app, turns off sharing, and clears the exclusion list. Other apps’ individual settings are unchanged.",
-                @"將目前 App 的所有側鍵設定和位置恢復預設，關閉統一設定並清空排除清單，不影響其他 App 的個別設定。",
-                @"このアプリのサイドボタンの設定と位置をすべて初期設定に戻し、共有をオフにして除外リストを消去します。他のアプリの個別設定は変わりません。",
-                @"현재 앱의 사이드 버튼 설정과 위치를 모두 기본값으로 복원하고, 공유를 끄고 제외 목록을 비웁니다. 다른 앱의 개별 설정은 변경되지 않습니다.");
+        NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
+                @"Restores all default edge button settings and the position for this app, turns off global settings, and clears the exclusion list. Other apps’ individual settings are unchanged.",
+                @"將目前 App 的所有側鍵設定和位置恢復預設，關閉全域設定並清空排除清單，不影響其他 App 的個別設定。",
+                @"このアプリのサイドボタンの設定と位置をすべて初期設定に戻し、共通設定をオフにして除外リストを消去します。他のアプリの個別設定は変わりません。",
+                @"현재 앱의 사이드 버튼 설정과 위치를 모두 기본값으로 복원하고, 전역 설정을 끄고 제외 목록을 비웁니다. 다른 앱의 개별 설정은 변경되지 않습니다.");
         return [NSString stringWithFormat:@"%@\n\n%@", help, RTLCPreviewLanguageDiagnostic()];
     }
     return nil;
