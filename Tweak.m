@@ -159,40 +159,6 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 }
 @end
 
-@interface RTLCResetButton : UIButton
-@property(nonatomic) NSUInteger flashGeneration;
-@property(nonatomic) BOOL showingActivationFlash;
-- (void)flashActivation;
-@end
-
-@implementation RTLCResetButton
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    self.layer.cornerRadius = MIN(24.0, CGRectGetHeight(self.bounds) * 0.5);
-    self.layer.cornerCurve = kCACornerCurveContinuous;
-}
-- (void)updatePressAppearance {
-    self.backgroundColor = self.highlighted || self.showingActivationFlash
-        ? [UIColor.labelColor colorWithAlphaComponent:0.14] : UIColor.clearColor;
-}
-- (void)setHighlighted:(BOOL)highlighted {
-    [super setHighlighted:highlighted];
-    [self updatePressAppearance];
-}
-- (void)flashActivation {
-    self.showingActivationFlash = YES;
-    [self updatePressAppearance];
-    NSUInteger generation = ++self.flashGeneration;
-    __weak RTLCResetButton *weakButton = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        RTLCResetButton *button = weakButton;
-        if (!button || button.flashGeneration != generation) return;
-        button.showingActivationFlash = NO;
-        [button updatePressAppearance];
-    });
-}
-@end
-
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic) float activeThumbPercent;
@@ -515,23 +481,28 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == 3) {
         content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
-        content.textProperties.color = UIColor.systemBlueColor;
+        content.textProperties.color = UIColor.clearColor;
         cell.contentConfiguration = content;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.isAccessibilityElement = NO;
         cell.contentView.accessibilityElementsHidden = YES;
 
         // The standard table content owns the row height; the button only handles touches.
-        RTLCResetButton *reset = [RTLCResetButton new];
+        UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
         reset.translatesAutoresizingMaskIntoConstraints = NO;
-        reset.accessibilityLabel = content.text;
+        reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        reset.tintColor = UIColor.systemBlueColor;
+        reset.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        reset.titleLabel.adjustsFontForContentSizeCategory = YES;
+        reset.titleLabel.numberOfLines = 0;
+        [reset setTitle:content.text forState:UIControlStateNormal];
         reset.isAccessibilityElement = YES;
         reset.exclusiveTouch = NO;
-        [reset addTarget:self action:@selector(restoreDefaults:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        [reset addTarget:self action:@selector(restoreDefaults) forControlEvents:UIControlEventPrimaryActionTriggered];
         [cell addSubview:reset];
         [NSLayoutConstraint activateConstraints:@[
-            [reset.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
-            [reset.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor],
+            [reset.leadingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.leadingAnchor],
+            [reset.trailingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.trailingAnchor],
             [reset.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
             [reset.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor]
         ]];
@@ -563,8 +534,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     else self.captureRequested = sender.isOn;
     [self commitSettings];
 }
-- (void)restoreDefaults:(RTLCResetButton *)sender {
-    [sender flashActivation];
+- (void)restoreDefaults {
     UITableView *tableView = self.tableView;
     self.followingActiveSlider = NO;
     self.activeThumbPercent = 100;
