@@ -17,6 +17,9 @@ xcrun --sdk iphoneos clang -arch arm64 -isysroot "$sdk" -miphoneos-version-min=1
     -DRTLC_WINDOW_FALLBACK="${RTLC_WINDOW_FALLBACK:-1}" -dynamiclib Tweak.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
     -Wl,-dead_strip,-no_implicit_dylibs,-install_name,@rpath/ReturnToLC.dylib \
     -current_version 0.5.0 -compatibility_version 0.2.0 -o out/ReturnToLC.dylib
+if [[ "${RTLC_STRIP_LOCAL:-0}" == 1 ]]; then
+    xcrun strip -x out/ReturnToLC.dylib
+fi
 codesign --force --sign - --timestamp=none out/ReturnToLC.dylib
 codesign --verify --strict --verbose=2 out/ReturnToLC.dylib
 xcrun lipo out/ReturnToLC.dylib -verify_arch arm64

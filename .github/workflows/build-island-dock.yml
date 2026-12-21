@@ -23,44 +23,18 @@ jobs:
           done
           echo "No installed Xcode provides iOS SDK 26 or newer." >&2
           exit 1
-      - name: Compare identical source builds and select the smallest
+      - name: Build and verify the compact arm64 preview
         shell: bash
         run: |
-          set -euo pipefail
-          RTLC_SIZE_OPT=-Os bash build.sh
-          mkdir -p out/variants out/size-check
-          cp out/ReturnToLC.dylib out/variants/Os.dylib
-          RTLC_SIZE_OPT=-Oz bash build.sh
-          cp out/ReturnToLC.dylib out/variants/Oz.dylib
-          cd out/variants
-
-          xcrun nm -gUj Os.dylib | LC_ALL=C sort > baseline.exports
-          for file in Os.dylib Oz.dylib; do
-            cp "$file" "${file%.dylib}-strip.dylib"
-            xcrun strip -x "${file%.dylib}-strip.dylib"
-            codesign --force --sign - --timestamp=none "${file%.dylib}-strip.dylib"
-          done
-
-          best=Os.dylib
-          smallest=$(stat -f '%z' "$best")
-          printf 'variant\tbytes\n' > ../size-check/size-report.tsv
-          for file in Os.dylib Os-strip.dylib Oz.dylib Oz-strip.dylib; do
-            codesign --verify --strict "$file"
-            xcrun lipo "$file" -verify_arch arm64
-            xcrun nm -gUj "$file" | LC_ALL=C sort > current.exports
-            cmp baseline.exports current.exports
-            bytes=$(stat -f '%z' "$file")
-            printf '%s\t%s\n' "$file" "$bytes" >> ../size-check/size-report.tsv
-            if (( bytes < smallest )); then best=$file; smallest=$bytes; fi
-          done
-          printf 'selected\t%s\n' "$best" >> ../size-check/size-report.tsv
-          cat ../size-check/size-report.tsv
-          cp "$best" ../size-check/ReturnToLC-SizeComparison-Test.dylib
-          cd ../size-check
-          shasum -a 256 ReturnToLC-SizeComparison-Test.dylib size-report.tsv > SHA256SUMS.txt
+          RTLC_STRIP_LOCAL=1 bash build.sh
+          cd out
+          mv ReturnToLC.dylib ReturnToLC-PercentPill-Test.dylib
+          shasum -a 256 ReturnToLC-PercentPill-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-SizeComparison-Test
-          path: out/size-check/
+          name: ReturnToLC-PercentPill-Test
+          path: |
+            out/ReturnToLC-PercentPill-Test.dylib
+            out/SHA256SUMS.txt
           if-no-files-found: error
