@@ -159,6 +159,20 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 }
 @end
 
+@interface RTLCResetButton : UIButton
+@property(nonatomic, weak) UITableViewCell *feedbackCell;
+@end
+
+@implementation RTLCResetButton
+- (void)setHighlighted:(BOOL)highlighted {
+    if (self.highlighted == highlighted) return;
+    [super setHighlighted:highlighted];
+    if (self.feedbackCell.highlighted != highlighted) {
+        [self.feedbackCell setHighlighted:highlighted animated:NO];
+    }
+}
+@end
+
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic) float activeThumbPercent;
@@ -459,24 +473,27 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == 3) {
-        UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
+        content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
+        content.textProperties.color = UIColor.systemBlueColor;
+        cell.contentConfiguration = content;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.isAccessibilityElement = NO;
+        cell.contentView.accessibilityElementsHidden = YES;
+
+        // The standard table content owns the row height; the button only handles touches.
+        RTLCResetButton *reset = [RTLCResetButton new];
         reset.translatesAutoresizingMaskIntoConstraints = NO;
-        reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-        reset.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        reset.titleLabel.adjustsFontForContentSizeCategory = YES;
-        reset.titleLabel.numberOfLines = 0;
+        reset.feedbackCell = cell;
+        reset.accessibilityLabel = content.text;
+        reset.isAccessibilityElement = YES;
         reset.exclusiveTouch = NO;
-        [reset setTitle:RTLCText(@"恢复默认设置", @"Restore Defaults") forState:UIControlStateNormal];
         [reset addTarget:self action:@selector(restoreDefaults) forControlEvents:UIControlEventPrimaryActionTriggered];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        [cell.contentView addSubview:reset];
-        UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
+        [cell addSubview:reset];
         [NSLayoutConstraint activateConstraints:@[
-            [reset.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-            [reset.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-            [reset.topAnchor constraintEqualToAnchor:margins.topAnchor],
-            [reset.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
-            [cell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+            [reset.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
+            [reset.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor],
+            [reset.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
+            [reset.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor]
         ]];
         return cell;
     } else {
