@@ -385,6 +385,17 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     RTLCNoticeSection, RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
 };
 
+@interface RTLCCompactNoticeButton : UIButton
+@end
+@implementation RTLCCompactNoticeButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if ([super pointInside:point withEvent:event]) return YES;
+    if (!self.enabled || self.hidden || !self.userInteractionEnabled) return NO;
+    CGFloat vertical = MAX(0, (44 - CGRectGetHeight(self.bounds)) / 2);
+    return CGRectContainsPoint(CGRectInset(self.bounds, 0, -vertical), point);
+}
+@end
+
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -1056,10 +1067,12 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         content.textProperties.numberOfLines = 0;
         cell.contentConfiguration = content;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        RTLCCompactNoticeButton *button = [[RTLCCompactNoticeButton alloc] initWithFrame:CGRectZero];
         UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
         style.baseForegroundColor = UIColor.systemBlueColor;
         style.title = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
+        style.buttonSize = UIButtonConfigurationSizeSmall;
+        style.contentInsets = NSDirectionalEdgeInsetsMake(0, 9, 0, 9);
         style.titleLineBreakMode = NSLineBreakByTruncatingTail;
         button.configuration = style;
         button.accessibilityLabel = style.title;
@@ -1067,8 +1080,14 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
         CGFloat desiredWidth = ceil([style.title sizeWithAttributes:@{NSFontAttributeName:font}].width) + 28;
         CGFloat available = CGRectGetWidth(tableView.bounds) - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right;
-        button.frame = CGRectMake(0, 0, MIN(desiredWidth, MAX(86, floor(available * 0.48))), MAX(44, ceil(font.lineHeight) + 12));
-        cell.accessoryView = button;
+        CGFloat width = MIN(desiredWidth, MAX(86, floor(available * 0.48)));
+        CGFloat visualHeight = MAX(32, ceil(font.lineHeight) + 4);
+        CGFloat touchHeight = MAX(44, visualHeight);
+        UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, touchHeight)];
+        button.frame = CGRectMake(0, (touchHeight - visualHeight) / 2, width, visualHeight);
+        [accessory addSubview:button];
+        button.accessibilityFrameInContainerSpace = accessory.bounds;
+        cell.accessoryView = accessory;
         return cell;
     }
     if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
