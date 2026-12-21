@@ -1502,6 +1502,7 @@ static char RTLCGeometryContext;
         if (!self.doubleTapSettings) [self returnToLC];
         else if (second) [self openSettingsWithFeedback:YES];
         else {
+            [self.settingsFeedback prepare];
             self.waitingTapDeadline = g.time + RTLCDoubleTapInterval;
             [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:RTLCDoubleTapInterval
                           inModes:@[NSRunLoopCommonModes]];
@@ -1615,12 +1616,8 @@ static char RTLCGeometryContext;
     nav.presentationController.delegate = panel;
     self.settingsPanel = nav;
     [self wake];
-    if (feedback) [self.settingsFeedback prepare];
-    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:^{
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (feedback && overlay.settingsPanel == nav && nav.viewIfLoaded.window && !nav.isBeingDismissed)
-            [overlay.settingsFeedback selectionChanged];
-    }];
+    if (feedback) [self.settingsFeedback selectionChanged];
+    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
     return YES;
 }
 - (void)returnToLC {
