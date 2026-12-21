@@ -225,40 +225,37 @@ static NSString *RTLCTimingTitle(RTLCTimingKind kind) {
     if (kind == RTLCTimingHold) return RTLCText(@"长按时长", @"Hold Duration");
     return RTLCText(@"双击间隔", @"Double-Tap Interval");
 }
+static NSString *RTLCTimingDigits(NSInteger value) {
+    return [NSString stringWithFormat:@"%ld.%02ld", (long)(value / 100), (long)(value % 100)];
+}
 static NSString *RTLCTimingValue(NSInteger value) {
-    return [NSString stringWithFormat:RTLCText(@"%ld.%02ld 秒", @"%ld.%02ld s"),
-            (long)(value / 100), (long)(value % 100)];
+    NSString *digits = value % 100 ? RTLCTimingDigits(value) :
+                       [NSString stringWithFormat:@"%ld", (long)(value / 100)];
+    return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s"), digits];
 }
 
 @interface RTLCTimingPicker : UIViewController <UIPickerViewDataSource, UIPickerViewDelegate, UIPopoverPresentationControllerDelegate>
 @property(nonatomic) RTLCTimingKind kind;
 @property(nonatomic) NSInteger initialValue;
-@property(nonatomic, strong) UIPickerView *picker;
-@property(nonatomic, copy) void (^onSave)(NSInteger value);
+@property(nonatomic, copy) void (^onValueChange)(NSInteger value);
 @end
 
 @implementation RTLCTimingPicker
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = RTLCTimingTitle(self.kind);
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(save)];
+    self.view.backgroundColor = UIColor.clearColor;
     UIPickerView *picker = [UIPickerView new];
-    self.picker = picker;
+    picker.accessibilityLabel = RTLCTimingTitle(self.kind);
     picker.translatesAutoresizingMaskIntoConstraints = NO;
     picker.dataSource = self;
     picker.delegate = self;
     [self.view addSubview:picker];
     UILayoutGuide *area = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [picker.leadingAnchor constraintEqualToAnchor:area.leadingAnchor],
-        [picker.trailingAnchor constraintEqualToAnchor:area.trailingAnchor],
-        [picker.centerYAnchor constraintEqualToAnchor:area.centerYAnchor],
-        [picker.topAnchor constraintGreaterThanOrEqualToAnchor:area.topAnchor],
-        [picker.bottomAnchor constraintLessThanOrEqualToAnchor:area.bottomAnchor]
+        [picker.leadingAnchor constraintEqualToAnchor:area.leadingAnchor constant:8],
+        [picker.trailingAnchor constraintEqualToAnchor:area.trailingAnchor constant:-8],
+        [picker.topAnchor constraintEqualToAnchor:area.topAnchor],
+        [picker.bottomAnchor constraintEqualToAnchor:area.bottomAnchor]
     ]];
     if (self.kind == RTLCTimingIdle) {
         UILabel *decimal = [UILabel new];
@@ -287,24 +284,22 @@ static NSString *RTLCTimingValue(NSInteger value) {
     return (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / 5 + 1;
 }
 - (NSString *)pickerView:(UIPickerView *)picker titleForRow:(NSInteger)row forComponent:(NSInteger)component {
-    if (self.kind != RTLCTimingIdle) return RTLCTimingValue(RTLCTimingMin(self.kind) + 5 * row);
+    if (self.kind != RTLCTimingIdle) return RTLCTimingDigits(RTLCTimingMin(self.kind) + 5 * row);
     return [NSString stringWithFormat:@"%02ld", (long)(component == 0 ? row + 1 : row % 100)];
 }
 - (void)pickerView:(UIPickerView *)picker didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
-    if (self.kind != RTLCTimingIdle) return;
-    NSInteger fraction = [picker selectedRowInComponent:1] % 100;
-    if ([picker selectedRowInComponent:0] == 29) fraction = 0;
-    NSInteger current = [picker selectedRowInComponent:1];
-    if (current < 100 || current >= 900 || current % 100 != fraction)
-        [picker selectRow:500 + fraction inComponent:1 animated:NO];
-}
-- (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (void)save {
-    NSInteger row = [self.picker selectedRowInComponent:0];
-    NSInteger value = self.kind == RTLCTimingIdle ? (row + 1) * 100 + [self.picker selectedRowInComponent:1] % 100
-                                                 : RTLCTimingMin(self.kind) + 5 * row;
-    if (self.onSave) self.onSave(RTLCTimingClamp(self.kind, value));
-    [self cancel];
+    NSInteger value;
+    if (self.kind == RTLCTimingIdle) {
+        NSInteger wholeRow = [picker selectedRowInComponent:0];
+        NSInteger current = [picker selectedRowInComponent:1];
+        NSInteger fraction = wholeRow == 29 ? 0 : current % 100;
+        if (current < 100 || current >= 900 || current % 100 != fraction)
+            [picker selectRow:500 + fraction inComponent:1 animated:NO];
+        value = (wholeRow + 1) * 100 + fraction;
+    } else {
+        value = RTLCTimingMin(self.kind) + 5 * row;
+    }
+    if (self.onValueChange) self.onValueChange(RTLCTimingClamp(self.kind, value));
 }
 @end
 
@@ -831,7 +826,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     chooser.kind = kind;
     chooser.initialValue = [self valueForTimingKind:kind];
     __weak RTLCSettingsController *weakPanel = self;
-    chooser.onSave = ^(NSInteger value) {
+    chooser.onValueChange = ^(NSInteger value) {
         RTLCSettingsController *panel = weakPanel;
         if (!panel || value == [panel valueForTimingKind:kind]) return;
         if (kind == RTLCTimingIdle) panel.idleDelay = value;
@@ -840,17 +835,16 @@ static NSString *RTLCTimingValue(NSInteger value) {
         if (panel.onTimingChange) panel.onTimingChange(kind, value);
         [panel refreshTimingRows];
     };
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:chooser];
-    nav.preferredContentSize = CGSizeMake(320, 260);
-    nav.modalPresentationStyle = UIModalPresentationPopover;
-    UIPopoverPresentationController *popover = nav.popoverPresentationController;
+    chooser.preferredContentSize = CGSizeMake(208, 184);
+    chooser.modalPresentationStyle = UIModalPresentationPopover;
+    UIPopoverPresentationController *popover = chooser.popoverPresentationController;
     popover.delegate = chooser;
     popover.sourceView = cell;
     BOOL rtl = cell.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     CGFloat width = MIN(120, CGRectGetWidth(cell.bounds));
     popover.sourceRect = CGRectMake(rtl ? 0 : CGRectGetWidth(cell.bounds) - width, 0, width, CGRectGetHeight(cell.bounds));
     popover.permittedArrowDirections = UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
-    [self presentViewController:nav animated:YES completion:nil];
+    [self presentViewController:chooser animated:YES completion:nil];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == 0) return [self appearanceCell:path.row];
