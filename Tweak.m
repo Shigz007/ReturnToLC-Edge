@@ -129,7 +129,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (BOOL)canBecomeFirstResponder { return NO; }
 @end
 
-@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
+@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate, UITextFieldDelegate>
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
 @property(nonatomic) BOOL previewIdle;
@@ -147,7 +147,10 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
 }
-- (void)closeSettings { [self dismissViewControllerAnimated:YES completion:self.onDismiss]; }
+- (void)closeSettings {
+    [self.view endEditing:YES];
+    [self dismissViewControllerAnimated:YES completion:self.onDismiss];
+}
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     if (self.onDismiss) self.onDismiss();
 }
@@ -156,8 +159,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return section == 0 ? 3 : section == 1 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。点百分比可输入。静止不透明度不会高于活跃值。",
-                                     @"Drag to fine-tune or release near a tick to snap. Tap a percentage to type it. Idle opacity cannot exceed active opacity.");
+    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。也可在滑轨下方直接输入。静止不透明度不会高于活跃值。",
+                                     @"Drag to fine-tune or release near a tick to snap. You can also type below the slider. Idle opacity cannot exceed active opacity.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
     if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
@@ -192,10 +195,12 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync {
     const NSInteger value = [self appearancePercent:row];
     UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
-    UIButton *button = (UIButton *)[self.tableView viewWithTag:200 + row];
-    if (sync && slider) [slider setValue:value animated:NO];
-    slider.accessibilityValue = button.accessibilityValue = RTLCPercent((int)value);
-    [button setTitle:RTLCPercent((int)value) forState:UIControlStateNormal];
+    UITextField *input = (UITextField *)[self.tableView viewWithTag:200 + row];
+    if (sync && slider && fabs(slider.value - value) > 0.01) [slider setValue:value animated:NO];
+    NSString *formatted = RTLCPercent((int)value);
+    NSString *digits = [NSString stringWithFormat:@"%ld", (long)value];
+    if (![slider.accessibilityValue isEqualToString:formatted]) slider.accessibilityValue = formatted;
+    if (input && !input.isFirstResponder && ![input.text isEqualToString:digits]) input.text = digits;
 }
 - (void)setAppearanceRow:(NSInteger)row percent:(double)raw snap:(BOOL)snap {
     NSInteger lower = row == 0 ? 80 : 70, upper = row == 0 ? 120 : 100;
@@ -220,36 +225,28 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [self setAppearanceRow:slider.tag - 100 percent:slider.value snap:YES];
 }
 - (void)startAppearance:(UISlider *)slider {
+    [self.view endEditing:YES];
     self.previewIdle = slider.tag == 102;
     [self commitSettings];
 }
-- (void)enterAppearance:(UIButton *)button {
-    NSInteger row = button.tag - 200, lo = row == 0 ? 80 : 70;
-    NSInteger hi = row == 0 ? 120 : row == 2 ? self.activePercent : 100;
-    NSString *message = [NSString stringWithFormat:RTLCText(@"输入 %ld–%ld 的整数百分比。", @"Enter a whole percentage from %ld to %ld."),
-                                                    (long)lo, (long)hi];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self appearanceName:row]
-                                      message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.keyboardType = UIKeyboardTypeNumberPad;
-        field.text = [NSString stringWithFormat:@"%ld", (long)[self appearancePercent:row]];
-        field.accessibilityLabel = [self appearanceName:row];
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    __weak RTLCSettingsController *weakSelf = self;
-    __weak UIAlertController *weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"应用", @"Apply") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        NSString *entry = weakAlert.textFields.firstObject.text;
-        if (!entry.length) return;
-        NSScanner *scanner = [NSScanner scannerWithString:entry];
-        NSInteger value = 0;
-        if (![scanner scanInteger:&value] || !scanner.isAtEnd) return;
-        RTLCSettingsController *panel = weakSelf;
-        [panel setAppearanceRow:row percent:value snap:NO];
-        [panel updateAppearanceControls:row synchronizeSlider:YES];
-        [panel commitSettings];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+- (void)finishPercentEntry { [self.view endEditing:YES]; }
+- (void)textFieldDidBeginEditing:(UITextField *)field {
+    self.previewIdle = field.tag == 202;
+    [self commitSettings];
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    [field resignFirstResponder];
+    return YES;
+}
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    NSInteger row = field.tag - 200, value = 0;
+    NSString *entry = field.text ?: @"";
+    NSScanner *scanner = [NSScanner scannerWithString:entry];
+    if ([scanner scanInteger:&value] && scanner.isAtEnd) {
+        [self setAppearanceRow:row percent:value snap:NO];
+    }
+    field.text = [NSString stringWithFormat:@"%ld", (long)[self appearancePercent:row]];
+    [self updateAppearanceControls:row synchronizeSlider:YES];
 }
 - (UITableViewCell *)appearanceCell:(NSInteger)row {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -262,16 +259,32 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     label.numberOfLines = 0;
     label.text = name;
 
-    UIButton *number = [UIButton buttonWithType:UIButtonTypeSystem];
+    UITextField *number = [UITextField new];
     number.tag = 200 + row;
-    number.accessibilityLabel = [NSString stringWithFormat:RTLCText(@"输入%@", @"Enter %@"), name];
-    number.accessibilityValue = value;
-    [number setTitle:value forState:UIControlStateNormal];
-    [number setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [number addTarget:self action:@selector(enterAppearance:) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *caption = [[UIStackView alloc] initWithArrangedSubviews:@[label, number]];
-    caption.spacing = 8;
-    caption.alignment = UIStackViewAlignmentCenter;
+    number.borderStyle = UITextBorderStyleRoundedRect;
+    number.textAlignment = NSTextAlignmentCenter;
+    number.keyboardType = UIKeyboardTypeNumberPad;
+    number.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular];
+    number.text = [NSString stringWithFormat:@"%ld", (long)[self appearancePercent:row]];
+    number.accessibilityLabel = [NSString stringWithFormat:RTLCText(@"输入%@百分比", @"Enter %@ percentage"), name];
+    number.delegate = self;
+    UIToolbar *toolbar = [UIToolbar new];
+    [toolbar sizeToFit];
+    toolbar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],
+                      [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                                 target:self action:@selector(finishPercentEntry)]];
+    number.inputAccessoryView = toolbar;
+    UILabel *suffix = [UILabel new];
+    suffix.text = @"%";
+    suffix.textColor = UIColor.secondaryLabelColor;
+    suffix.accessibilityElementsHidden = YES;
+    UIView *space = [UIView new];
+    UIStackView *entry = [[UIStackView alloc] initWithArrangedSubviews:@[space, number, suffix]];
+    entry.spacing = 6;
+    entry.alignment = UIStackViewAlignmentCenter;
+    [[number.widthAnchor constraintEqualToConstant:66] setActive:YES];
+    [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
+    [suffix setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
     UISlider *slider = [UISlider new];
     slider.tag = 100 + row;
@@ -290,7 +303,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [slider addTarget:self action:@selector(finishAppearance:)
      forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[caption, slider]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label, slider, entry]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 6;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -839,12 +852,18 @@ static char RTLCGeometryContext;
     if (self.suspended || !self.window) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rest) object:nil];
     CGFloat opacity = (self.settingsPanel && self.previewIdle ? self.idlePercent : self.activePercent) / 100.0;
-    [UIView animateWithDuration:self.settingsPanel ? 0 : 0.15 delay:0 options:animationOptions animations:^{
-        if (!self.tracking) self.carrier.transform = CGAffineTransformIdentity;
-        self.carrier.alpha = opacity;
-        self.edgeHighlight.alpha = 1;
-    } completion:nil];
-    if (!self.tracking && !self.settingsPanel && (self.idleRetraction || self.idlePercent < self.activePercent))
+    void (^apply)(void) = ^{
+        if (!self.tracking && !CGAffineTransformIsIdentity(self.carrier.transform))
+            self.carrier.transform = CGAffineTransformIdentity;
+        if (fabs(self.carrier.alpha - opacity) > 0.0001) self.carrier.alpha = opacity;
+        if (self.edgeHighlight.alpha != 1) self.edgeHighlight.alpha = 1;
+    };
+    if (self.settingsPanel) {
+        [UIView performWithoutAnimation:apply];
+        return;
+    }
+    [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
+    if (!self.tracking && (self.idleRetraction || self.idlePercent < self.activePercent))
         [self performSelector:@selector(rest) withObject:nil afterDelay:3];
 }
 - (void)rest {

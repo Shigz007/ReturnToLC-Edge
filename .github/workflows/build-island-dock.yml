@@ -27,13 +27,13 @@ jobs:
         run: |
           bash build.sh
           cd out
-          mv ReturnToLC.dylib ReturnToLC-SoftSnap-Test.dylib
-          shasum -a 256 ReturnToLC-SoftSnap-Test.dylib > SHA256SUMS.txt
+          mv ReturnToLC.dylib ReturnToLC-InlineInput-Test.dylib
+          shasum -a 256 ReturnToLC-InlineInput-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-SoftSnap-Test
+          name: ReturnToLC-InlineInput-Test
           path: |
-            out/ReturnToLC-SoftSnap-Test.dylib
+            out/ReturnToLC-InlineInput-Test.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error
