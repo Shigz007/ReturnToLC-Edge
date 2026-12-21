@@ -420,6 +420,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     if (section == RTLCBehaviorSection) return RTLCText(@"侧键行为", @"Edge Button Behavior", @"側鍵行為", @"サイドボタンの動作", @"사이드 버튼 동작");
     if (section == RTLCEntrySection) return RTLCText(@"进入设置", @"Open Settings", @"開啟設定", @"設定を開く", @"설정 열기");
     if (section == RTLCGlobalSection) return RTLCText(@"全局设置", @"Global Settings", @"全域設定", @"共通設定", @"전역 설정");
+    if (section == RTLCCaptureSection) return RTLCText(@"实验性", @"Experimental", @"實驗性", @"試験的機能", @"실험적 기능");
     return nil;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RTLCSectionCount; }
@@ -1161,7 +1162,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
             content.text = RTLCText(@"横屏避让灵动岛", @"Avoid Dynamic Island", @"橫向避開動態島", @"横向きで Dynamic Island を避ける", @"가로 화면에서 Dynamic Island 피하기");
             toggle.on = self.islandAvoidance;
         } else {
-            content.text = RTLCText(@"截屏和录屏隐藏侧键（实验性）", @"Hide in Capture (Experimental)", @"截圖和錄影時隱藏側鍵（實驗性）", @"撮影・収録時に非表示（試験的）", @"캡처·기록 시 숨기기(실험적)");
+            content.text = RTLCText(@"截屏和录屏隐藏侧键", @"Hide Edge Button in Captures", @"截圖和錄影時隱藏側鍵", @"撮影・収録時にサイドボタンを非表示", @"캡처·기록 시 사이드 버튼 숨기기");
             toggle.on = self.captureRequested;
         }
         toggle.accessibilityLabel = content.text;
