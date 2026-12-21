@@ -418,6 +418,45 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
+- (RTLCSettingsSlider *)makeAppearanceSlider:(NSInteger)row {
+    RTLCSettingsSlider *slider = [RTLCSettingsSlider new];
+    slider.exclusiveTouch = NO;
+    slider.tag = 100 + row;
+    slider.minimumValue = row == 0 ? 80 : row == 1 ? 70 : 0;
+    slider.maximumValue = row == 0 ? 120 : row == 1 ? 100 : 1;
+    if (@available(iOS 26.0, *)) {
+        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0 ? 5 : 4];
+        track.allowsTickValuesOnly = NO;
+        slider.trackConfiguration = track;
+    }
+    if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
+    slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
+    slider.accessibilityLabel = [self appearanceName:row];
+    slider.accessibilityValue = RTLCPercent((int)[self appearancePercent:row]);
+    [slider addTarget:self action:@selector(startAppearance:) forControlEvents:UIControlEventTouchDown];
+    [slider addTarget:self action:@selector(dragAppearance:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(finishAppearance:)
+     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [slider addTarget:self action:@selector(cancelAppearance:) forControlEvents:UIControlEventTouchCancel];
+    return slider;
+}
+- (void)resetVisibleAppearanceSlider:(NSInteger)row {
+    RTLCSettingsSlider *slider = (RTLCSettingsSlider *)[self.tableView viewWithTag:100 + row];
+    const float target = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
+    if (!slider || (!slider.isTracking && fabsf(slider.value - target) <= 0.0001f)) return;
+    UIView *parent = slider.superview;
+    if (![parent isKindOfClass:UIStackView.class]) return;
+    UIStackView *stack = (UIStackView *)parent;
+    NSUInteger index = [stack.arrangedSubviews indexOfObjectIdenticalTo:slider];
+    if (index == NSNotFound) return;
+    // UIKit can keep drawing the old thumb while the original touch is down.
+    // Retire only that slider, leaving every row, number, and scroll position intact.
+    slider.ignoresTrackingUntilNewTouch = YES;
+    [slider removeTarget:self action:NULL forControlEvents:UIControlEventAllEvents];
+    [stack removeArrangedSubview:slider];
+    [slider removeFromSuperview];
+    [stack insertArrangedSubview:[self makeAppearanceSlider:row] atIndex:index];
+}
 - (UITableViewCell *)appearanceCell:(NSInteger)row {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -451,25 +490,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [[number.widthAnchor constraintEqualToConstant:94] setActive:YES];
     [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
 
-    RTLCSettingsSlider *slider = [RTLCSettingsSlider new];
-    slider.exclusiveTouch = NO;
-    slider.tag = 100 + row;
-    slider.minimumValue = row == 0 ? 80 : row == 1 ? 70 : 0;
-    slider.maximumValue = row == 0 ? 120 : row == 1 ? 100 : 1;
-    if (@available(iOS 26.0, *)) {
-        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0 ? 5 : 4];
-        track.allowsTickValuesOnly = NO;
-        slider.trackConfiguration = track;
-    }
-    if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
-    slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
-    slider.accessibilityLabel = name;
-    slider.accessibilityValue = value;
-    [slider addTarget:self action:@selector(startAppearance:) forControlEvents:UIControlEventTouchDown];
-    [slider addTarget:self action:@selector(dragAppearance:) forControlEvents:UIControlEventValueChanged];
-    [slider addTarget:self action:@selector(finishAppearance:)
-     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-    [slider addTarget:self action:@selector(cancelAppearance:) forControlEvents:UIControlEventTouchCancel];
+    RTLCSettingsSlider *slider = [self makeAppearanceSlider:row];
 
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[label, number]];
     header.alignment = UIStackViewAlignmentCenter;
@@ -557,7 +578,11 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     self.previewIdle = NO;
     [self commitSettings];
     [UIView performWithoutAnimation:^{
-        for (NSInteger row = 0; row < 3; ++row) [self updateAppearanceControls:row synchronizeSlider:YES];
+        for (NSInteger row = 0; row < 3; ++row) {
+            [self resetVisibleAppearanceSlider:row];
+            [self updateAppearanceControls:row synchronizeSlider:YES];
+        }
+        [tableView layoutIfNeeded];
         for (NSInteger section = 1; section <= 2; ++section) {
             NSInteger count = section == 1 ? 2 : 1;
             for (NSInteger row = 0; row < count; ++row) {
