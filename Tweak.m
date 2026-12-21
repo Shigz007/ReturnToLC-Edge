@@ -211,6 +211,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
                                             NSInteger size, NSInteger active, NSInteger idle, BOOL previewIdle);
 @property(nonatomic, copy) void (^onDismiss)(void);
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
+- (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing;
 @end
 
 @implementation RTLCSettingsController
@@ -598,6 +599,33 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     else self.captureRequested = sender.isOn;
     [self commitSettings];
 }
+- (void)syncVisibleSettingSwitch:(BOOL)value section:(NSInteger)section row:(NSInteger)row {
+    UISwitch *toggle = (UISwitch *)[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:section]].accessoryView;
+    // Don't restart the animation on the switch the user just moved.
+    if (toggle && toggle.isOn != value) [toggle setOn:value animated:NO];
+}
+- (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing {
+    [UIView performWithoutAnimation:^{
+        if (self.sharingEnabled != wasSharing) {
+            NSIndexPath *exclusion = [NSIndexPath indexPathForRow:1 inSection:3];
+            [self.tableView beginUpdates];
+            if (self.sharingEnabled) [self.tableView insertRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
+            else [self.tableView deleteRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
+            [self.tableView endUpdates];
+        }
+        for (NSInteger row = 0; row < 3; ++row) {
+            UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
+            if (slider.isTracking) [self resetVisibleAppearanceSlider:row];
+            [self updateAppearanceControls:row synchronizeSlider:YES];
+        }
+        [self syncVisibleSettingSwitch:self.idleRetraction section:1 row:0];
+        [self syncVisibleSettingSwitch:self.islandAvoidance section:1 row:1];
+        [self syncVisibleSettingSwitch:self.captureRequested section:2 row:0];
+        [self syncVisibleSettingSwitch:self.sharingEnabled section:3 row:0];
+        if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:3 row:1];
+        [self.tableView layoutIfNeeded];
+    }];
+}
 - (void)restoreDefaults {
     UITableView *tableView = self.tableView;
     self.followingActiveSlider = NO;
@@ -750,7 +778,7 @@ static char RTLCGeometryContext;
     panel.sizePercent = self.sizePercent;
     panel.activePercent = self.activePercent;
     panel.idlePercent = self.idlePercent;
-    panel.captureStatus = self.captureStatus;
+    [panel updateCaptureStatus:self.captureStatus];
     panel.previewIdle = NO;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1375,11 +1403,11 @@ static char RTLCGeometryContext;
             return RTLCSharedSetExcluded(shared, overlay.sharedAppID, enabled);
         });
         if (!saved) return NO;
+        BOOL wasSharing = settings.sharingEnabled;
         overlay.previewIdle = NO;
         settings.followingActiveSlider = NO;
         [overlay applyProfileToPanel:settings state:[overlay refreshEffectiveProfile]];
-        [settings.tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 4)]
-                          withRowAnimation:UITableViewRowAnimationNone];
+        [settings refreshVisibleProfileAfterSharing:wasSharing];
         return YES;
     };
     panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger active, NSInteger resting, BOOL previewIdle) {
