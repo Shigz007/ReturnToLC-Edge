@@ -210,6 +210,32 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 }
 @end
 
+typedef NS_ENUM(NSInteger, RTLCResetScope) {
+    RTLCResetPosition, RTLCResetAppearance, RTLCResetBehavior, RTLCResetAll
+};
+static NSArray<NSString *> *RTLCKeysForReset(RTLCResetScope scope) {
+    switch (scope) {
+        case RTLCResetPosition:
+            return @[RTLCSideKey, RTLCHeightKey, RTLCLegacyHeightKey];
+        case RTLCResetAppearance:
+            return @[RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey, RTLCActivePercentKey, RTLCIdlePercentKey];
+        case RTLCResetBehavior:
+            return @[RTLCIdleKey, RTLCIdleDelayKey, RTLCIslandKey, RTLCSettingsGestureKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey];
+        case RTLCResetAll:
+            return RTLCProfileKeys();
+    }
+    return @[];
+}
+static NSString *RTLCResetTitle(RTLCResetScope scope) {
+    switch (scope) {
+        case RTLCResetPosition: return RTLCText(@"仅恢复停靠位置", @"Reset Position Only");
+        case RTLCResetAppearance: return RTLCText(@"仅恢复外观", @"Reset Appearance Only");
+        case RTLCResetBehavior: return RTLCText(@"仅恢复操作设置", @"Reset Behavior Only");
+        case RTLCResetAll: return RTLCText(@"恢复全部默认设置", @"Restore All Defaults");
+    }
+    return @"";
+}
+
 typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTLCTimingDouble };
 
 static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 55 : 15; }
@@ -286,7 +312,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
 @property(nonatomic) BOOL doubleTapSettings;
 @property(nonatomic, copy) void (^onSettingsGestureChange)(BOOL doubleTap);
-@property(nonatomic, copy) BOOL (^onResetAll)(void);
+@property(nonatomic, copy) BOOL (^onReset)(RTLCResetScope scope);
 @property(nonatomic, copy) BOOL (^onSharingChange)(BOOL globalSwitch, BOOL enabled);
 @property(nonatomic) float activeThumbPercent;
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
@@ -334,6 +360,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 3) return self.sharingEnabled ? 2 : 1;
     if (section == 1) return self.idleRetraction ? 5 : 4;
+    if (section == 4) return RTLCResetAll + 1;
     return section == 0 ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
@@ -344,8 +371,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
         return RTLCText(@"开启时以此 App 的设置和位置为准。关闭后，各 App 恢复独立配置；在当前 App 手动改过的项目会保留。",
                         @"Starts with this app’s settings and position. Turn off to restore each app’s own settings, including changes made in that app.");
     }
-    if (section == 4) return RTLCText(@"恢复此 App 的侧键设置和位置，关闭全局并清空排除名单。不影响其他 App 的独立设置。",
-                                     @"Resets this app’s edge button settings and position, turns off sharing, and clears exclusions. Other apps keep their own settings.");
+    if (section == 4) return RTLCText(@"单项恢复只改所选类别。此 App 使用全局设置时，也会更新该类别的共享值。恢复全部会关闭全局并清空排除名单，不影响其他 App 的独立设置。",
+                                     @"A partial reset changes only the selected category, including its shared values if this app uses sharing. Resetting all turns off sharing and clears exclusions, without changing other apps’ own settings.");
     return nil;
 }
 - (void)refreshCaptureFooter {
@@ -932,7 +959,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
         return cell;
     }
     if (path.section == 4) {
-        content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
+        content.text = RTLCResetTitle((RTLCResetScope)path.row);
         content.textProperties.color = UIColor.clearColor;
         cell.contentConfiguration = content;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -950,7 +977,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [reset setTitle:content.text forState:UIControlStateNormal];
         reset.isAccessibilityElement = YES;
         reset.exclusiveTouch = NO;
-        [reset addTarget:self action:@selector(restoreDefaults) forControlEvents:UIControlEventPrimaryActionTriggered];
+        reset.tag = path.row;
+        [reset addTarget:self action:@selector(restoreDefaults:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [cell addSubview:reset];
         [NSLayoutConstraint activateConstraints:@[
             [reset.leadingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.leadingAnchor],
@@ -1053,10 +1081,10 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [self.tableView layoutIfNeeded];
     }];
 }
-- (void)restoreDefaults {
-    if (self.onResetAll && self.onResetAll()) return;
+- (void)restoreDefaults:(UIButton *)sender {
+    if (self.onReset && self.onReset((RTLCResetScope)sender.tag)) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能恢复默认", @"Could Not Reset")
-        message:RTLCText(@"共享配置暂不可写，原有设置未更改。", @"Shared settings couldn’t be cleared. Your settings were not changed.")
+        message:RTLCText(@"共享配置暂不可写，原有设置未更改。", @"Shared settings couldn’t be written. Your settings were not changed.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1904,27 +1932,48 @@ static char RTLCGeometryContext;
         [settings refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:NO];
         return YES;
     };
-    panel.onResetAll = ^BOOL {
+    panel.onReset = ^BOOL(RTLCResetScope scope) {
         RTLCEdgeOverlay *overlay = weakOverlay;
         RTLCSettingsController *settings = weakPanel;
-        if (!overlay || !settings) return NO;
-        if (overlay.sharedProfileURL &&
-            (settings.sharingEnabled || [NSFileManager.defaultManager fileExistsAtPath:overlay.sharedProfileURL.path]) &&
-            !RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-                [shared removeAllObjects];
+        NSArray<NSString *> *keys = RTLCKeysForReset(scope);
+        if (!overlay || !settings || !keys.count) return NO;
+
+        if (scope == RTLCResetAll) {
+            if (overlay.sharedProfileURL &&
+                (settings.sharingEnabled || [NSFileManager.defaultManager fileExistsAtPath:overlay.sharedProfileURL.path]) &&
+                !RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+                    [shared removeAllObjects];
+                    return YES;
+                })) return NO;
+        } else if (overlay.usingSharedProfile) {
+            // Drop only these overrides; other preferences and exclusions stay intact.
+            if (!RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+                if (!RTLCSharedApplies(shared, overlay.sharedAppID)) return NO;
+                NSMutableDictionary *profile = [RTLCSharedDictionary(shared[RTLCSharedProfileKey]) mutableCopy];
+                [profile removeObjectsForKeys:keys];
+                shared[RTLCSharedProfileKey] = profile;
                 return YES;
             })) return NO;
-
+        }
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        for (NSString *key in RTLCProfileKeys()) [defaults removeObjectForKey:key];
+        for (NSString *key in keys) [defaults removeObjectForKey:key];
+
+        if (scope == RTLCResetPosition || scope == RTLCResetAll) overlay.landscapeFraction = NAN;
+        if (scope == RTLCResetBehavior || scope == RTLCResetAll) [overlay clearPendingTap];
+        if (scope == RTLCResetPosition) {
+            [overlay refreshEffectiveProfile];
+            [overlay layoutIfNeeded];
+            return YES;
+        }
         BOOL wasSharing = settings.sharingEnabled;
         BOOL idleWasOn = settings.idleRetraction;
-        overlay.landscapeFraction = NAN;
+        BOOL appearanceReset = scope == RTLCResetAppearance || scope == RTLCResetAll;
         overlay.previewIdle = NO;
         settings.followingActiveSlider = NO;
-        settings.activeThumbPercent = 100;
+        if (appearanceReset) settings.activeThumbPercent = 100;
         [overlay applyProfileToPanel:settings state:[overlay refreshEffectiveProfile]];
-        [settings refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:YES];
+        [settings refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:appearanceReset];
+        [overlay layoutIfNeeded];
         return YES;
     };
     panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger active, NSInteger resting, BOOL previewIdle) {
