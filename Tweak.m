@@ -96,6 +96,7 @@ static const CGFloat edgeGap = 3, hitWidth = 32;
 static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
 }
+static const NSInteger RTLCSettingsGestureButtonTag = 205;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap") : RTLCText(@"长按松手", @"Hold and Release");
 }
@@ -580,17 +581,6 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     button.configuration = configuration;
     button.accessibilityValue = value;
 
-    // UITableView sizes accessory views from their frame, not the next menu title.
-    // Reserve both localized labels plus the system popup indicator.
-    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
-    NSDictionary *attributes = @{NSFontAttributeName: font};
-    CGFloat holdWidth = [RTLCSettingsGestureTitle(NO) sizeWithAttributes:attributes].width;
-    CGFloat doubleWidth = [RTLCSettingsGestureTitle(YES) sizeWithAttributes:attributes].width;
-    CGFloat width = ceil(MAX(holdWidth, doubleWidth)) + 52;
-    CGFloat available = CGRectGetWidth(self.tableView.bounds) * 0.55;
-    if (available > 0) width = MIN(width, available);
-    button.frame = CGRectMake(0, 0, width, MAX(44, ceil(font.lineHeight) + 12));
-    [button setNeedsLayout];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -598,16 +588,50 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == 1 && path.row == 2) {
-        content.text = RTLCText(@"进入设置方式", @"Open Settings With");
+        UILabel *label = [UILabel new];
+        label.text = RTLCText(@"进入设置方式", @"Open Settings With");
+        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        label.adjustsFontForContentSizeCategory = YES;
+        label.numberOfLines = 0;
+        label.isAccessibilityElement = NO;
+
         UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
-        mode.configuration = [UIButtonConfiguration plainButtonConfiguration];
+        UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
+        style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
+        mode.configuration = style;
+        mode.tag = RTLCSettingsGestureButtonTag;
         mode.showsMenuAsPrimaryAction = YES;
         mode.changesSelectionAsPrimaryAction = YES;
-        mode.accessibilityLabel = content.text;
+        mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
+        mode.accessibilityLabel = label.text;
         [self updateSettingsGestureButton:mode];
-        cell.contentConfiguration = content;
+
+        // Reserve the longer label and menu indicator without ever writing the frame.
+        NSDictionary *attributes = @{NSFontAttributeName: label.font};
+        CGFloat holdWidth = [RTLCSettingsGestureTitle(NO) sizeWithAttributes:attributes].width;
+        CGFloat doubleWidth = [RTLCSettingsGestureTitle(YES) sizeWithAttributes:attributes].width;
+        NSLayoutConstraint *reserveWidth = [mode.widthAnchor constraintGreaterThanOrEqualToConstant:
+            ceil(MAX(holdWidth, doubleWidth)) + 40];
+        reserveWidth.priority = UILayoutPriorityDefaultHigh;
+        [mode setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, mode]];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 8;
+        [cell.contentView addSubview:row];
+        UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [row.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [row.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+            [row.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:2],
+            [row.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-2],
+            [mode.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+            [mode.widthAnchor constraintLessThanOrEqualToAnchor:row.widthAnchor multiplier:0.58],
+            reserveWidth
+        ]];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        cell.accessoryView = mode;
         return cell;
     }
     if (path.section == 4) {
@@ -705,7 +729,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         [self syncVisibleSettingSwitch:self.idleRetraction section:1 row:0];
         [self syncVisibleSettingSwitch:self.islandAvoidance section:1 row:1];
         NSIndexPath *modePath = [NSIndexPath indexPathForRow:2 inSection:1];
-        [self updateSettingsGestureButton:(UIButton *)[self.tableView cellForRowAtIndexPath:modePath].accessoryView];
+        UITableViewCell *modeCell = [self.tableView cellForRowAtIndexPath:modePath];
+        [self updateSettingsGestureButton:(UIButton *)[modeCell.contentView viewWithTag:RTLCSettingsGestureButtonTag]];
         [self syncVisibleSettingSwitch:self.captureRequested section:2 row:0];
         [self syncVisibleSettingSwitch:self.sharingEnabled section:3 row:0];
         if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:3 row:1];
@@ -778,6 +803,7 @@ static char RTLCGeometryContext;
 - (void)wake;
 - (int)currentBlockedDockSide;
 - (BOOL)openSettings;
+- (BOOL)openSettingsWithFeedback:(BOOL)feedback;
 - (void)refreshCaptureLayer;
 - (void)restorePlainAppearance;
 @end
@@ -1474,7 +1500,7 @@ static char RTLCGeometryContext;
     self.completingSettingsDoubleTap = NO;
     if (action == RTLCReleaseActivate) {
         if (!self.doubleTapSettings) [self returnToLC];
-        else if (second) [self openSettings];
+        else if (second) [self openSettingsWithFeedback:YES];
         else {
             self.waitingTapDeadline = g.time + RTLCDoubleTapInterval;
             [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:RTLCDoubleTapInterval
@@ -1484,7 +1510,8 @@ static char RTLCGeometryContext;
         [self openSettings];
     }
 }
-- (BOOL)openSettings {
+- (BOOL)openSettings { return [self openSettingsWithFeedback:NO]; }
+- (BOOL)openSettingsWithFeedback:(BOOL)feedback {
     [self clearPendingTap];
     UIWindow *window = self.window;
     if (self.settingsPanel || self.suspended || self.opening || self.failureAlert ||
@@ -1588,7 +1615,12 @@ static char RTLCGeometryContext;
     nav.presentationController.delegate = panel;
     self.settingsPanel = nav;
     [self wake];
-    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+    if (feedback) [self.settingsFeedback prepare];
+    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:^{
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        if (feedback && overlay.settingsPanel == nav && nav.viewIfLoaded.window && !nav.isBeingDismissed)
+            [overlay.settingsFeedback selectionChanged];
+    }];
     return YES;
 }
 - (void)returnToLC {
