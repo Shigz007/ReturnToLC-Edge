@@ -131,6 +131,7 @@ static NSString *RTLCPreviewLanguageDiagnostic(void) {
             hostLanguage, guestLanguage, preferred];
 }
 static const NSInteger RTLCSettingsGestureButtonTag = 205;
+static const NSInteger RTLCDepthButtonTag = 206;
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap", @"點兩下", @"ダブルタップ", @"두 번 탭") : RTLCText(@"长按松手", @"Hold and Release", @"長按後放開", @"長押しして放す", @"길게 누른 뒤 떼기");
@@ -581,7 +582,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
         NSIndexPath *path = [table indexPathForCell:cell];
         if (!path) continue;
         BOOL standardRow = path.section != 0 && path.section < 5 &&
-                           !(path.section == 2 && path.row == 0);
+                           !(path.section == 2 && path.row == 0) && !(path.section == 1 && path.row == 4);
         UILayoutGuide *guide = (standardRow ? [self titleGuideInView:cell.contentView] : nil)
                                ?: cell.contentView.layoutMarginsGuide;
         if (!guide.owningView || CGRectIsEmpty(guide.layoutFrame)) continue;
@@ -1052,17 +1053,12 @@ static NSString *RTLCTimingValue(NSInteger value) {
         item.state = self.idleDepth == depth ? UIMenuElementStateOn : UIMenuElementStateOff;
         [actions addObject:item];
     }
-    UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
-    style.title = [self titleForDepth:self.idleDepth];
-    style.baseForegroundColor = UIColor.secondaryLabelColor;
-    style.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
-    style.imagePlacement = NSDirectionalRectEdgeTrailing;
-    style.imagePadding = 5;
-    button.configuration = style;
     button.menu = [UIMenu menuWithTitle:@"" children:actions];
-    button.showsMenuAsPrimaryAction = YES;
+    UIButtonConfiguration *style = button.configuration;
+    style.title = [self titleForDepth:self.idleDepth];
+    style.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    button.configuration = style;
     button.accessibilityValue = style.title;
-    [button sizeToFit];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == 0) return [self appearanceCell:path.row];
@@ -1073,19 +1069,12 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [self configureTimingCell:cell kind:kind];
         return cell;
     }
-    if (path.section == 1 && path.row == 4) {
-        content.text = RTLCText(@"收起深度", @"Retraction Depth", @"收起深度", @"収納の深さ", @"접기 깊이");
-        UIButton *depth = [UIButton buttonWithType:UIButtonTypeSystem];
-        depth.accessibilityLabel = content.text;
-        [self updateDepthButton:depth];
-        cell.accessoryView = depth;
-        cell.contentConfiguration = content;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        return cell;
-    }
-    if (path.section == 2 && path.row == 0) {
+    BOOL depthRow = path.section == 1 && path.row == 4;
+    if (depthRow || (path.section == 2 && path.row == 0)) {
         UILabel *label = [UILabel new];
-        label.text = RTLCText(@"进入设置方式", @"Open Settings With", @"開啟設定的方式", @"設定を開く方法", @"설정 열기 방식");
+        label.text = depthRow
+            ? RTLCText(@"收起深度", @"Retraction Depth", @"收起深度", @"収納の深さ", @"접기 깊이")
+            : RTLCText(@"进入设置方式", @"Open Settings With", @"開啟設定的方式", @"設定を開く方法", @"설정 열기 방식");
         label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
         label.adjustsFontForContentSizeCategory = YES;
         label.numberOfLines = 0;
@@ -1098,19 +1087,22 @@ static NSString *RTLCTimingValue(NSInteger value) {
         mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
         style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
         mode.configuration = style;
-        mode.tag = RTLCSettingsGestureButtonTag;
+        mode.tag = depthRow ? RTLCDepthButtonTag : RTLCSettingsGestureButtonTag;
         mode.showsMenuAsPrimaryAction = YES;
         mode.changesSelectionAsPrimaryAction = YES;
         mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
         mode.accessibilityLabel = label.text;
-        [self updateSettingsGestureButton:mode];
+        if (depthRow) [self updateDepthButton:mode];
+        else [self updateSettingsGestureButton:mode];
 
         // Reserve the longer label and menu indicator without ever writing the frame.
         NSDictionary *attributes = @{NSFontAttributeName: label.font};
-        CGFloat holdWidth = [RTLCSettingsGestureTitle(NO) sizeWithAttributes:attributes].width;
-        CGFloat doubleWidth = [RTLCSettingsGestureTitle(YES) sizeWithAttributes:attributes].width;
-        NSLayoutConstraint *reserveWidth = [mode.widthAnchor constraintGreaterThanOrEqualToConstant:
-            ceil(MAX(holdWidth, doubleWidth)) + 40];
+        NSArray<NSString *> *choices = depthRow
+            ? @[[self titleForDepth:0], [self titleForDepth:1], [self titleForDepth:2]]
+            : @[RTLCSettingsGestureTitle(NO), RTLCSettingsGestureTitle(YES)];
+        CGFloat widestChoice = 0;
+        for (NSString *choice in choices) widestChoice = MAX(widestChoice, [choice sizeWithAttributes:attributes].width);
+        NSLayoutConstraint *reserveWidth = [mode.widthAnchor constraintGreaterThanOrEqualToConstant:ceil(widestChoice) + 40];
         reserveWidth.priority = UILayoutPriorityDefaultHigh;
         [mode setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
 
@@ -1257,7 +1249,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [self refreshTimingRows];
         if (self.idleRetraction) {
             UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:1]];
-            [self updateDepthButton:(UIButton *)cell.accessoryView];
+            [self updateDepthButton:(UIButton *)[cell.contentView viewWithTag:RTLCDepthButtonTag]];
         }
         [self refreshBehaviorFooter];
         [self syncVisibleSettingSwitch:self.captureRequested section:4 row:0];
