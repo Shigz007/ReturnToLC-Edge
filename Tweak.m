@@ -133,6 +133,32 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (BOOL)canBecomeFirstResponder { return NO; }
 @end
 
+// A reset takes priority over any finger already on a settings slider.
+@interface RTLCSettingsSlider : UISlider
+@property(nonatomic) BOOL ignoresTrackingUntilNewTouch;
+@end
+
+@implementation RTLCSettingsSlider
+- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    self.ignoresTrackingUntilNewTouch = NO;
+    return [super beginTracking:touch withEvent:event];
+}
+- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    return self.ignoresTrackingUntilNewTouch ? NO : [super continueTracking:touch withEvent:event];
+}
+- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (!self.ignoresTrackingUntilNewTouch) [super endTracking:touch withEvent:event];
+}
+- (void)accessibilityIncrement {
+    self.ignoresTrackingUntilNewTouch = NO;
+    [super accessibilityIncrement];
+}
+- (void)accessibilityDecrement {
+    self.ignoresTrackingUntilNewTouch = NO;
+    [super accessibilityDecrement];
+}
+@end
+
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic) float activeThumbPercent;
@@ -308,11 +334,13 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         }];
     });
 }
-- (void)dragAppearance:(UISlider *)slider {
+- (void)dragAppearance:(RTLCSettingsSlider *)slider {
+    if (slider.ignoresTrackingUntilNewTouch) return;
     if (slider.tag == 101 && self.followingActiveSlider) [self previewLinkedIdleThumb:slider.value];
     [self applySlider:slider snap:NO];
 }
-- (void)finishAppearance:(UISlider *)slider {
+- (void)finishAppearance:(RTLCSettingsSlider *)slider {
+    if (slider.ignoresTrackingUntilNewTouch) return;
     if (slider.tag == 101) self.followingActiveSlider = NO;
     [self applySlider:slider snap:YES];
     if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
@@ -389,7 +417,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [[number.widthAnchor constraintEqualToConstant:94] setActive:YES];
     [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
 
-    UISlider *slider = [UISlider new];
+    RTLCSettingsSlider *slider = [RTLCSettingsSlider new];
+    slider.exclusiveTouch = NO;
     slider.tag = 100 + row;
     slider.minimumValue = row == 0 ? 80 : row == 1 ? 70 : 0;
     slider.maximumValue = row == 0 ? 120 : row == 1 ? 100 : 1;
@@ -430,10 +459,26 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == 3) {
-        content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
-        content.textProperties.color = UIColor.systemBlueColor;
-        cell.accessibilityTraits |= UIAccessibilityTraitButton;
+        UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
+        reset.translatesAutoresizingMaskIntoConstraints = NO;
+        reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        reset.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        reset.titleLabel.adjustsFontForContentSizeCategory = YES;
+        reset.titleLabel.numberOfLines = 0;
+        reset.exclusiveTouch = NO;
+        [reset setTitle:RTLCText(@"恢复默认设置", @"Restore Defaults") forState:UIControlStateNormal];
+        [reset addTarget:self action:@selector(restoreDefaults) forControlEvents:UIControlEventPrimaryActionTriggered];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        [cell.contentView addSubview:reset];
+        UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [reset.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [reset.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+            [reset.topAnchor constraintEqualToAnchor:margins.topAnchor],
+            [reset.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+            [cell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+        ]];
+        return cell;
     } else {
         UISwitch *toggle = [UISwitch new];
         toggle.tag = path.section == 2 ? 2 : path.row;
@@ -461,9 +506,14 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     else self.captureRequested = sender.isOn;
     [self commitSettings];
 }
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
-    [tableView deselectRowAtIndexPath:path animated:NO];
-    if (path.section != 3) return;
+- (void)restoreDefaults {
+    UITableView *tableView = self.tableView;
+    self.followingActiveSlider = NO;
+    self.activeThumbPercent = 100;
+    for (NSInteger row = 0; row < 3; ++row) {
+        RTLCSettingsSlider *slider = (RTLCSettingsSlider *)[tableView viewWithTag:100 + row];
+        if (slider.isTracking) slider.ignoresTrackingUntilNewTouch = YES;
+    }
     self.idleRetraction = self.islandAvoidance = YES;
     self.captureRequested = NO;
     self.sizePercent = self.activePercent = self.idlePercent = 100;
