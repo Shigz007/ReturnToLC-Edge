@@ -7,6 +7,8 @@
 #import "RTLCGesture.h"
 #import "RTLCCapture.h"
 #import "RTLCAppearancePreview.h"
+#import "RTLCSharedProfile.h"
+#include <stdlib.h>
 
 // LiveContainer exposes its guest state through these NSUserDefaults methods.
 // Check availability at runtime to avoid a hard dependency on its internals.
@@ -50,6 +52,42 @@ static NSString *const RTLCOpacityKey = @"ReturnToLC.edge.opacityIndex";
 static NSString *const RTLCSizePercentKey = @"ReturnToLC.edge.sizePercent";
 static NSString *const RTLCActivePercentKey = @"ReturnToLC.edge.activeOpacityPercent";
 static NSString *const RTLCIdlePercentKey = @"ReturnToLC.edge.idleOpacityPercent";
+static NSString *RTLCSharedAppIdentifier(void) {
+    if ([NSUserDefaults respondsToSelector:@selector(lcGuestAppId)]) {
+        NSString *value = [NSUserDefaults lcGuestAppId];
+        if ([value isKindOfClass:NSString.class] && value.length) return value;
+    }
+    return NSBundle.mainBundle.bundleIdentifier;
+}
+
+static NSURL *RTLCSharedProfileURL(void) {
+    // LiveContainer keeps the real host home here when switching HOME to the guest.
+    const char *home = getenv("LC_HOME_PATH");
+    if (!home || home[0] != '/') return nil;
+    NSString *path = [NSString stringWithUTF8String:home];
+    if (!path.length) return nil;
+    NSURL *library = [[NSURL fileURLWithPath:path isDirectory:YES] URLByAppendingPathComponent:@"Library" isDirectory:YES];
+    return [library URLByAppendingPathComponent:@"ReturnToLCEdge-Shared-v1.plist" isDirectory:NO];
+}
+
+static NSDictionary *RTLCLocalProfile(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *profile = [NSMutableDictionary dictionary];
+    NSArray<NSString *> *keys = @[RTLCSideKey, RTLCLegacyHeightKey, RTLCHeightKey, RTLCIdleKey,
+        RTLCIslandKey, RTLCCaptureKey, RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey,
+        RTLCActivePercentKey, RTLCIdlePercentKey];
+    for (NSString *key in keys) {
+        id value = [defaults objectForKey:key];
+        if ([value isKindOfClass:NSNumber.class]) profile[key] = value;
+    }
+    return profile;
+}
+
+static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSString *key) {
+    id value = profile[key];
+    return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+
 static const CGFloat edgeGap = 3, hitWidth = 32;
 static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
@@ -161,6 +199,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
+@property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded, resettingAppearance;
+@property(nonatomic, copy) BOOL (^onSharingChange)(BOOL globalSwitch, BOOL enabled);
 @property(nonatomic) float activeThumbPercent;
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
@@ -188,8 +228,9 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     if (self.onDismiss) self.onDismiss();
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 5; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == 3) return self.sharingEnabled ? 2 : 1;
     return section == 0 ? 3 : section == 1 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -197,8 +238,13 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
                                      @"Drag to fine-tune or release near a tick to snap. Tap the percentage on the right to enter an exact value. Active opacity limits the idle range without overwriting the saved idle value.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
-    if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
-                                     @"Resets appearance and switches without moving the saved button position.");
+    if (section == 3) {
+        if (!self.sharingAvailable) return RTLCText(@"此 LiveContainer 环境未提供共享存储。", @"Shared storage is unavailable in this LiveContainer environment.");
+        return RTLCText(@"开启时以此 App 的设置和位置为准。关闭后，各 App 恢复独立配置；在当前 App 手动改过的项目会保留。",
+                        @"Starts with this app’s settings and position. Turn off to restore each app’s own settings, including changes made in that app.");
+    }
+    if (section == 4) return RTLCText(@"恢复外观和开关，不重置侧键位置或共享范围。",
+                                     @"Resets appearance and switches without changing the button position or sharing scope.");
     return nil;
 }
 - (void)refreshCaptureFooter {
@@ -479,7 +525,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     if (path.section == 0) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == 3) {
+    if (path.section == 4) {
         content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
         content.textProperties.color = UIColor.clearColor;
         cell.contentConfiguration = content;
@@ -509,8 +555,15 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         return cell;
     } else {
         UISwitch *toggle = [UISwitch new];
-        toggle.tag = path.section == 2 ? 2 : path.row;
-        if (toggle.tag == 0) {
+        toggle.tag = path.section == 3 ? 3 + path.row : path.section == 2 ? 2 : path.row;
+        if (toggle.tag == 3) {
+            content.text = RTLCText(@"统一所有 App 的设置与位置", @"Share Settings and Position");
+            toggle.on = self.sharingEnabled;
+            toggle.enabled = self.sharingAvailable;
+        } else if (toggle.tag == 4) {
+            content.text = RTLCText(@"仅排除此 App", @"Exclude This App");
+            toggle.on = self.sharingExcluded;
+        } else if (toggle.tag == 0) {
             content.text = RTLCText(@"闲置收起", @"Idle Retraction");
             toggle.on = self.idleRetraction;
         } else if (toggle.tag == 1) {
@@ -529,6 +582,17 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return cell;
 }
 - (void)changeSwitch:(UISwitch *)sender {
+    if (sender.tag >= 3) {
+        if (!self.onSharingChange || !self.onSharingChange(sender.tag == 3, sender.isOn)) {
+            [sender setOn:!sender.isOn animated:YES];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能保存", @"Could Not Save")
+                message:RTLCText(@"共享配置暂不可写，请重试。", @"Shared settings couldn’t be saved. Try again.")
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK") style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        }
+        return;
+    }
     if (sender.tag == 0) self.idleRetraction = sender.isOn;
     else if (sender.tag == 1) self.islandAvoidance = sender.isOn;
     else self.captureRequested = sender.isOn;
@@ -546,7 +610,9 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     self.captureRequested = NO;
     self.sizePercent = self.activePercent = self.idlePercent = 100;
     self.previewIdle = NO;
+    self.resettingAppearance = YES;
     [self commitSettings];
+    self.resettingAppearance = NO;
     [UIView performWithoutAnimation:^{
         for (NSInteger row = 0; row < 3; ++row) {
             [self resetVisibleAppearanceSlider:row];
@@ -567,6 +633,13 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
 static char RTLCGeometryContext;
 @interface RTLCEdgeOverlay : UIView <UIGestureRecognizerDelegate>
+@property(nonatomic, strong) NSURL *sharedProfileURL;
+@property(nonatomic, copy) NSString *sharedAppID;
+@property(nonatomic) BOOL usingSharedProfile;
+- (NSDictionary *)readEffectiveProfile;
+- (NSDictionary *)refreshEffectiveProfile;
+- (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state;
+- (void)persistProfilePatch:(NSDictionary *)patch local:(BOOL)local;
 @property(nonatomic, weak) UIWindowScene *observedScene;
 @property(nonatomic) BOOL observingDevice;
 @property(nonatomic) NSUInteger geometryGeneration;
@@ -614,6 +687,72 @@ static char RTLCGeometryContext;
 @end
 
 @implementation RTLCEdgeOverlay
+- (NSDictionary *)readEffectiveProfile {
+    NSDictionary *state = RTLCSharedRead(self.sharedProfileURL);
+    self.usingSharedProfile = RTLCSharedApplies(state, self.sharedAppID);
+    NSDictionary *profile = self.usingSharedProfile ? RTLCSharedDictionary(state[RTLCSharedProfileKey]) : RTLCLocalProfile();
+    _leading = [RTLCProfileNumber(profile, RTLCSideKey) boolValue];
+    NSNumber *height = RTLCProfileNumber(profile, RTLCHeightKey);
+    NSNumber *legacy = RTLCProfileNumber(profile, RTLCLegacyHeightKey);
+    _legacyHeight = !height && legacy != nil;
+    double saved = (height ?: legacy ?: @0.6).doubleValue;
+    _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
+    _idleRetraction = (RTLCProfileNumber(profile, RTLCIdleKey) ?: @YES).boolValue;
+    _islandAvoidance = (RTLCProfileNumber(profile, RTLCIslandKey) ?: @YES).boolValue;
+    _captureRequested = [RTLCProfileNumber(profile, RTLCCaptureKey) boolValue];
+    NSNumber *size = RTLCProfileNumber(profile, RTLCSizeKey), *opacity = RTLCProfileNumber(profile, RTLCOpacityKey);
+    NSInteger previousSize = size ? RTLCSizePercent(size.doubleValue) : 100;
+    NSInteger previousOpacity = opacity ? RTLCOpacityPercent(opacity.doubleValue) : 100;
+    _sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCSizePercentKey) ?: @(previousSize)).doubleValue, 80, 120, false);
+    _activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCActivePercentKey) ?: @(previousOpacity)).doubleValue, 70, 100, false);
+    _idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCIdlePercentKey) ?: @(_activePercent)).doubleValue, 70, 100, false);
+    return state;
+}
+- (NSDictionary *)refreshEffectiveProfile {
+    BOOL leading = self.leading, capture = self.captureRequested, island = self.islandAvoidance;
+    NSInteger size = self.sizePercent;
+    CGFloat fraction = self.fraction;
+    NSDictionary *state = [self readEffectiveProfile];
+    if (size != self.sizePercent) [self resizeButton];
+    if (capture != self.captureRequested) {
+        self.captureAttempted = NO;
+        [self refreshCaptureLayer];
+    }
+    if (leading != self.leading || fraction != self.fraction || island != self.islandAvoidance) self.landscapeFraction = NAN;
+    [self setNeedsLayout];
+    [self wake];
+    return state;
+}
+- (NSDictionary *)currentProfileSnapshot {
+    return @{RTLCSideKey: @(self.leading), (self.legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey): @(self.fraction),
+        RTLCIdleKey: @(self.idleRetraction), RTLCIslandKey: @(self.islandAvoidance), RTLCCaptureKey: @(self.captureRequested),
+        RTLCSizePercentKey: @(self.sizePercent), RTLCActivePercentKey: @(self.activePercent), RTLCIdlePercentKey: @(self.idlePercent)};
+}
+- (void)persistProfilePatch:(NSDictionary *)patch local:(BOOL)local {
+    if (!patch.count) return;
+    if (local) {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        for (NSString *key in patch) [defaults setObject:patch[key] forKey:key];
+    }
+    if (self.usingSharedProfile) {
+        RTLCSharedWrite(self.sharedProfileURL, ^BOOL(NSMutableDictionary *state) {
+            return RTLCSharedPatch(state, self.sharedAppID, patch);
+        });
+    }
+}
+- (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state {
+    panel.sharingAvailable = self.sharedProfileURL != nil && self.sharedAppID.length > 0;
+    panel.sharingEnabled = RTLCSharedEnabled(state);
+    panel.sharingExcluded = RTLCSharedExcluded(state, self.sharedAppID);
+    panel.idleRetraction = self.idleRetraction;
+    panel.islandAvoidance = self.islandAvoidance;
+    panel.captureRequested = self.captureRequested;
+    panel.sizePercent = self.sizePercent;
+    panel.activePercent = self.activePercent;
+    panel.idlePercent = self.idlePercent;
+    panel.captureStatus = self.captureStatus;
+    panel.previewIdle = NO;
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.backgroundColor = UIColor.clearColor;
@@ -625,25 +764,10 @@ static char RTLCGeometryContext;
     self.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc]
         initWithName:RTLCText(@"侧键设置", @"Edge Button Settings") target:self selector:@selector(accessSettings:)]];
 
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    _leading = [defaults boolForKey:RTLCSideKey];
-    _legacyHeight = ![defaults objectForKey:RTLCHeightKey] && [defaults objectForKey:RTLCLegacyHeightKey] != nil;
-    NSString *key = _legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey;
-    double saved = [defaults objectForKey:key] ? [defaults doubleForKey:key] : 0.6;
-    _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
+    _sharedProfileURL = RTLCSharedProfileURL();
+    _sharedAppID = [RTLCSharedAppIdentifier() copy];
     _landscapeFraction = NAN;
-    _idleRetraction = [defaults objectForKey:RTLCIdleKey] ? [defaults boolForKey:RTLCIdleKey] : YES;
-    _islandAvoidance = [defaults objectForKey:RTLCIslandKey] ? [defaults boolForKey:RTLCIslandKey] : YES;
-    _captureRequested = [defaults boolForKey:RTLCCaptureKey];
-    NSNumber *size = [defaults objectForKey:RTLCSizeKey], *opacity = [defaults objectForKey:RTLCOpacityKey];
-    NSInteger previousSize = [size isKindOfClass:NSNumber.class] ? RTLCSizePercent(size.doubleValue) : 100;
-    NSInteger previousOpacity = [opacity isKindOfClass:NSNumber.class] ? RTLCOpacityPercent(opacity.doubleValue) : 100;
-    _sizePercent = [defaults objectForKey:RTLCSizePercentKey] ?
-        RTLCFinePercent([defaults doubleForKey:RTLCSizePercentKey], 80, 120, false) : previousSize;
-    _activePercent = [defaults objectForKey:RTLCActivePercentKey] ?
-        RTLCFinePercent([defaults doubleForKey:RTLCActivePercentKey], 70, 100, false) : previousOpacity;
-    _idlePercent = [defaults objectForKey:RTLCIdlePercentKey] ?
-        RTLCFinePercent([defaults doubleForKey:RTLCIdlePercentKey], 70, 100, false) : _activePercent;
+    [self readEffectiveProfile];
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
     _carrier.alpha = _activePercent / 100.0;
@@ -754,8 +878,8 @@ static char RTLCGeometryContext;
     if (!self.window || !self.suspended) return;
     self.suspended = NO;
     self.touch.enabled = YES;
-    [self setNeedsLayout];
-    [self wake];
+    if (!self.settingsPanel) [self refreshEffectiveProfile];
+    else [self wake];
 }
 - (void)checkRotation {
     if (!self.window || self.suspended) return;
@@ -1007,7 +1131,7 @@ static char RTLCGeometryContext;
             (fabs(oldY - CGRectGetMinY(band)) < 0.5 || fabs(oldY - CGRectGetMaxY(band)) < 0.5)) {
             self.fraction = oldY < CGRectGetMidY(band) ? 0 : 1;
             self.legacyHeight = NO;
-            [NSUserDefaults.standardUserDefaults setDouble:self.fraction forKey:RTLCHeightKey];
+            [self persistProfilePatch:@{RTLCHeightKey: @(self.fraction)} local:!self.usingSharedProfile];
         }
     }
     int blocked = [self currentBlockedDockSide];
@@ -1167,10 +1291,10 @@ static char RTLCGeometryContext;
         double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
         self.fraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
         self.legacyHeight = NO;
-        [NSUserDefaults.standardUserDefaults setDouble:self.fraction forKey:RTLCHeightKey];
     }
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    [defaults setBool:self.leading forKey:RTLCSideKey];
+    NSMutableDictionary *position = [@{RTLCSideKey: @(self.leading)} mutableCopy];
+    if (CGRectGetHeight(area) > 0) position[RTLCHeightKey] = @(self.fraction);
+    [self persistProfilePatch:position local:YES];
 }
 - (void)onTouch:(RTLCEdgeTouch *)touch {
     if (self.suspended || !self.window) return;
@@ -1230,45 +1354,57 @@ static char RTLCGeometryContext;
     if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
         presenter.isBeingPresented || presenter.transitionCoordinator ||
         [presenter isKindOfClass:UIAlertController.class]) return NO;
+    NSDictionary *state = [self refreshEffectiveProfile];
     RTLCSettingsController *panel = [[RTLCSettingsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    panel.idleRetraction = self.idleRetraction;
-    panel.islandAvoidance = self.islandAvoidance;
-    panel.captureRequested = self.captureRequested;
-    panel.sizePercent = self.sizePercent;
-    panel.activePercent = self.activePercent;
-    panel.idlePercent = self.idlePercent;
-    panel.captureStatus = self.captureStatus;
+    [self applyProfileToPanel:panel state:state];
     __weak RTLCEdgeOverlay *weakOverlay = self;
+    __weak RTLCSettingsController *weakPanel = panel;
     panel.onDismiss = ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
         overlay.settingsPanel = nil;
         overlay.previewIdle = NO;
-        [overlay wake];
+        [overlay refreshEffectiveProfile];
+    };
+    panel.onSharingChange = ^BOOL(BOOL globalSwitch, BOOL enabled) {
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        RTLCSettingsController *settings = weakPanel;
+        if (!overlay || !settings) return NO;
+        NSDictionary *seed = [overlay currentProfileSnapshot];
+        BOOL saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled, seed);
+            return RTLCSharedSetExcluded(shared, overlay.sharedAppID, enabled);
+        });
+        if (!saved) return NO;
+        overlay.previewIdle = NO;
+        settings.followingActiveSlider = NO;
+        [overlay applyProfileToPanel:settings state:[overlay refreshEffectiveProfile]];
+        [settings.tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 4)]
+                          withRowAnimation:UITableViewRowAnimationNone];
+        return YES;
     };
     panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger active, NSInteger resting, BOOL previewIdle) {
         RTLCEdgeOverlay *overlay = weakOverlay;
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        [defaults setBool:idle forKey:RTLCIdleKey];
-        [defaults setBool:island forKey:RTLCIslandKey];
+        if (!overlay) return;
+        BOOL reset = weakPanel.resettingAppearance;
+        NSMutableDictionary *patch = [NSMutableDictionary dictionary];
+        if (reset || idle != overlay.idleRetraction) patch[RTLCIdleKey] = @(idle);
+        if (reset || island != overlay.islandAvoidance) patch[RTLCIslandKey] = @(island);
+        if (reset || size != overlay.sizePercent) patch[RTLCSizePercentKey] = @(size);
+        if (reset || active != overlay.activePercent) patch[RTLCActivePercentKey] = @(active);
+        if (reset || resting != overlay.idlePercent) patch[RTLCIdlePercentKey] = @(resting);
+        if (reset || capture != overlay.captureRequested) patch[RTLCCaptureKey] = @(capture);
+        [overlay persistProfilePatch:patch local:YES];
         if (overlay.islandAvoidance != island) [overlay setNeedsLayout];
         overlay.idleRetraction = idle;
         overlay.islandAvoidance = island;
         if (size != overlay.sizePercent) {
             overlay.sizePercent = size;
-            [defaults setInteger:size forKey:RTLCSizePercentKey];
             [overlay resizeButton];
         }
-        if (active != overlay.activePercent) {
-            overlay.activePercent = active;
-            [defaults setInteger:active forKey:RTLCActivePercentKey];
-        }
-        if (resting != overlay.idlePercent) {
-            overlay.idlePercent = resting;
-            [defaults setInteger:resting forKey:RTLCIdlePercentKey];
-        }
+        overlay.activePercent = active;
+        overlay.idlePercent = resting;
         overlay.previewIdle = previewIdle;
         if (capture != overlay.captureRequested) {
-            [defaults setBool:capture forKey:RTLCCaptureKey];
             overlay.captureRequested = capture;
             overlay.captureAttempted = NO;
             [overlay refreshCaptureLayer];

@@ -28,13 +28,13 @@ jobs:
         run: |
           RTLC_STRIP_LOCAL=1 bash build.sh
           cd out
-          mv ReturnToLC.dylib ReturnToLC-ResetDuringDrag-Test.dylib
-          shasum -a 256 ReturnToLC-ResetDuringDrag-Test.dylib > SHA256SUMS.txt
+          mv ReturnToLC.dylib ReturnToLC-SharedProfile-Test.dylib
+          shasum -a 256 ReturnToLC-SharedProfile-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-ResetDuringDrag-Test
+          name: ReturnToLC-SharedProfile-Test
           path: |
-            out/ReturnToLC-ResetDuringDrag-Test.dylib
+            out/ReturnToLC-SharedProfile-Test.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error

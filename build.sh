@@ -10,6 +10,8 @@ if (( ${sdk_version%%.*} < 26 )); then
 fi
 xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror tests/gesture.c -o out/test-gesture
 out/test-gesture
+xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror tests/shared-profile.m -framework Foundation -o out/test-shared-profile
+out/test-shared-profile
 optimization="${RTLC_SIZE_OPT:--Os}"
 case "$optimization" in -Os|-Oz) ;; *) echo "Unsupported optimization flag" >&2; exit 1;; esac
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$sdk" -miphoneos-version-min=15.0 \
