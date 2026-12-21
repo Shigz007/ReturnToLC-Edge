@@ -373,7 +373,9 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *footerLeadingBySection;
 @property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
                                             NSInteger size, NSInteger active, NSInteger idle, BOOL previewIdle);
+@property(nonatomic, copy) void (^onClosing)(void);
 @property(nonatomic, copy) void (^onDismiss)(void);
+@property(nonatomic) BOOL closingRequested, observingInteractiveDismissal;
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 - (void)refreshTimingRows;
 - (void)openTimingPicker:(UIButton *)chip;
@@ -406,9 +408,28 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
 }
+- (void)beginConfirmedClose {
+    if (self.closingRequested) return;
+    self.closingRequested = YES;
+    if (self.onClosing) self.onClosing();
+}
 - (void)closeSettings {
+    if (self.closingRequested) return;
+    [self beginConfirmedClose];
     [self.view endEditing:YES];
     [self dismissViewControllerAnimated:YES completion:self.onDismiss];
+}
+- (void)presentationControllerWillDismiss:(UIPresentationController *)presentationController {
+    if (self.closingRequested || self.observingInteractiveDismissal) return;
+    id<UIViewControllerTransitionCoordinator> coordinator = presentationController.presentedViewController.transitionCoordinator;
+    if (!coordinator || !coordinator.isInteractive) return;
+    self.observingInteractiveDismissal = YES;
+    __weak RTLCSettingsController *weakSelf = self;
+    [coordinator notifyWhenInteractionChangesUsingBlock:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        RTLCSettingsController *panel = weakSelf;
+        panel.observingInteractiveDismissal = NO;
+        if (!context.isCancelled) [panel beginConfirmedClose];
+    }];
 }
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     if (self.onDismiss) self.onDismiss();
@@ -1321,6 +1342,8 @@ static char RTLCGeometryContext;
 @property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
 @property(nonatomic) BOOL islandAvoidance;
 @property(nonatomic, weak) UINavigationController *settingsPanel;
+@property(nonatomic) BOOL settingsClosing, closingTapTracking, returnAfterSettings;
+@property(nonatomic) NSUInteger settingsGeneration;
 @property(nonatomic) BOOL captureRequested;
 @property(nonatomic) BOOL captureAttempted;
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
@@ -1351,6 +1374,7 @@ static char RTLCGeometryContext;
 - (void)resume;
 - (void)cancelInteraction;
 - (void)returnToLC;
+- (void)returnToLCWithFeedback:(BOOL)feedback;
 - (void)wake;
 - (int)currentBlockedDockSide;
 - (BOOL)openSettings;
@@ -1551,6 +1575,8 @@ static char RTLCGeometryContext;
 }
 - (void)cancelInteraction {
     [self clearPendingTap];
+    self.returnAfterSettings = NO;
+    self.closingTapTracking = NO;
     self.tracking = NO;
     self.holdFired = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
@@ -1853,7 +1879,8 @@ static char RTLCGeometryContext;
     return CGRectMake(center.x - offset, center.y - RTLCFineHitHeight(self.sizePercent) / 2, hitWidth, RTLCFineHitHeight(self.sizePercent));
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self.failureAlert || self.settingsPanel || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
+    if (self.failureAlert || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
+    if (self.settingsPanel && (!self.settingsClosing || self.returnAfterSettings)) return nil;
     CALayer *presentation = self.carrier.layer.presentationLayer;
     CGPoint center = presentation ? presentation.position : self.carrier.center;
     if (!CGRectContainsPoint([self targetAround:center], point)) return nil;
@@ -2023,6 +2050,29 @@ static char RTLCGeometryContext;
 - (void)onTouch:(RTLCEdgeTouch *)touch {
     if (self.suspended || !self.window) return;
     RTLCGesture g = touch.input;
+    if (touch.state == UIGestureRecognizerStateBegan && self.settingsPanel) {
+        if (!self.settingsClosing || self.returnAfterSettings) return;
+        self.closingTapTracking = YES;
+        CALayer *shown = self.carrier.layer.presentationLayer;
+        self.startCenter = shown ? shown.position : self.carrier.center;
+        [self.tapFeedback prepare];
+        [self pressIn];
+        return;
+    }
+    if (self.closingTapTracking) {
+        if (touch.state == UIGestureRecognizerStateChanged) return;
+        self.closingTapTracking = NO;
+        BOOL ended = touch.state == UIGestureRecognizerStateEnded;
+        BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
+        [self settleWithVelocity:CGPointZero];
+        if (RTLCRelease(&g, ended, inside) != RTLCReleaseActivate || g.settingsMoved) return;
+        // During the committed dismissal this is a single queued return, not a
+        // second settings gesture. Give feedback now and perform the action once.
+        [self.tapFeedback impactOccurred];
+        if (self.settingsPanel && self.settingsClosing) self.returnAfterSettings = YES;
+        else if (!self.settingsPanel && isActiveWindow(self.window)) [self returnToLCWithFeedback:NO];
+        return;
+    }
     if (touch.state == UIGestureRecognizerStateBegan) {
         BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
         g.settingsDuration = self.settingsHold / 100.0;
@@ -2104,11 +2154,26 @@ static char RTLCGeometryContext;
     [self applyProfileToPanel:panel state:state];
     __weak RTLCEdgeOverlay *weakOverlay = self;
     __weak RTLCSettingsController *weakPanel = panel;
+    NSUInteger generation = ++self.settingsGeneration;
+    self.settingsClosing = NO;
+    self.closingTapTracking = NO;
+    self.returnAfterSettings = NO;
+    panel.onClosing = ^{
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        if (overlay.settingsGeneration == generation) overlay.settingsClosing = YES;
+    };
     panel.onDismiss = ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
+        if (!overlay || overlay.settingsGeneration != generation) return;
+        overlay.settingsGeneration++;
+        BOOL queuedReturn = overlay.returnAfterSettings;
         overlay.settingsPanel = nil;
+        overlay.settingsClosing = NO;
+        overlay.returnAfterSettings = NO;
         overlay.previewIdle = NO;
         [overlay refreshEffectiveProfile];
+        if (queuedReturn && !overlay.suspended && isActiveWindow(overlay.window))
+            [overlay returnToLCWithFeedback:NO];
     };
     panel.onSettingsGestureChange = ^(BOOL doubleTap) {
         RTLCEdgeOverlay *overlay = weakOverlay;
@@ -2245,7 +2310,8 @@ static char RTLCGeometryContext;
     [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
     return YES;
 }
-- (void)returnToLC {
+- (void)returnToLC { [self returnToLCWithFeedback:YES]; }
+- (void)returnToLCWithFeedback:(BOOL)feedback {
     [self clearPendingTap];
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (self.suspended || self.opening || self.failureAlert || self.settingsPanel || now < self.nextOpenTime ||
@@ -2262,7 +2328,7 @@ static char RTLCGeometryContext;
         }
     });
     self.nextOpenTime = now + 1;
-    [self.tapFeedback impactOccurred];
+    if (feedback) [self.tapFeedback impactOccurred];
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:RTLCReturnURL] options:@{}
                           completionHandler:^(BOOL accepted) {
         dispatch_async(dispatch_get_main_queue(), ^{
