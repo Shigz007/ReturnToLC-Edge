@@ -160,16 +160,36 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @end
 
 @interface RTLCResetButton : UIButton
-@property(nonatomic, weak) UITableViewCell *feedbackCell;
+@property(nonatomic) NSUInteger flashGeneration;
+@property(nonatomic) BOOL showingActivationFlash;
+- (void)flashActivation;
 @end
 
 @implementation RTLCResetButton
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.layer.cornerRadius = MIN(24.0, CGRectGetHeight(self.bounds) * 0.5);
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+}
+- (void)updatePressAppearance {
+    self.backgroundColor = self.highlighted || self.showingActivationFlash
+        ? [UIColor.labelColor colorWithAlphaComponent:0.14] : UIColor.clearColor;
+}
 - (void)setHighlighted:(BOOL)highlighted {
-    if (self.highlighted == highlighted) return;
     [super setHighlighted:highlighted];
-    if (self.feedbackCell.highlighted != highlighted) {
-        [self.feedbackCell setHighlighted:highlighted animated:NO];
-    }
+    [self updatePressAppearance];
+}
+- (void)flashActivation {
+    self.showingActivationFlash = YES;
+    [self updatePressAppearance];
+    NSUInteger generation = ++self.flashGeneration;
+    __weak RTLCResetButton *weakButton = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RTLCResetButton *button = weakButton;
+        if (!button || button.flashGeneration != generation) return;
+        button.showingActivationFlash = NO;
+        [button updatePressAppearance];
+    });
 }
 @end
 
@@ -476,18 +496,17 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
         content.textProperties.color = UIColor.systemBlueColor;
         cell.contentConfiguration = content;
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.isAccessibilityElement = NO;
         cell.contentView.accessibilityElementsHidden = YES;
 
         // The standard table content owns the row height; the button only handles touches.
         RTLCResetButton *reset = [RTLCResetButton new];
         reset.translatesAutoresizingMaskIntoConstraints = NO;
-        reset.feedbackCell = cell;
         reset.accessibilityLabel = content.text;
         reset.isAccessibilityElement = YES;
         reset.exclusiveTouch = NO;
-        [reset addTarget:self action:@selector(restoreDefaults) forControlEvents:UIControlEventPrimaryActionTriggered];
+        [reset addTarget:self action:@selector(restoreDefaults:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [cell addSubview:reset];
         [NSLayoutConstraint activateConstraints:@[
             [reset.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
@@ -523,7 +542,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     else self.captureRequested = sender.isOn;
     [self commitSettings];
 }
-- (void)restoreDefaults {
+- (void)restoreDefaults:(RTLCResetButton *)sender {
+    [sender flashActivation];
     UITableView *tableView = self.tableView;
     self.followingActiveSlider = NO;
     self.activeThumbPercent = 100;
