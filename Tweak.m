@@ -212,7 +212,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
 typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTLCTimingDouble };
 
-static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 100 : kind == RTLCTimingHold ? 55 : 15; }
+static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 55 : 15; }
 static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 1000 : kind == RTLCTimingHold ? 150 : 45; }
 static NSInteger RTLCTimingDefault(RTLCTimingKind kind) {
     return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100) : lround(RTLCDoubleTapInterval * 100);
@@ -269,7 +269,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
             [decimal.centerXAnchor constraintEqualToAnchor:picker.centerXAnchor],
             [decimal.centerYAnchor constraintEqualToAnchor:picker.centerYAnchor]
         ]];
-        [picker selectRow:self.initialValue / 100 - 1 inComponent:0 animated:NO];
+        [picker selectRow:(self.initialValue - RTLCTimingMin(self.kind)) / 100 inComponent:0 animated:NO];
         [picker selectRow:500 + self.initialValue % 100 inComponent:1 animated:NO];
     } else {
         [picker selectRow:(self.initialValue - RTLCTimingMin(self.kind)) / 5 inComponent:0 animated:NO];
@@ -280,22 +280,22 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 - (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)picker { return self.kind == RTLCTimingIdle ? 2 : 1; }
 - (NSInteger)pickerView:(UIPickerView *)picker numberOfRowsInComponent:(NSInteger)component {
-    if (self.kind == RTLCTimingIdle) return component == 0 ? RTLCTimingMax(self.kind) / 100 : 1000;
+    if (self.kind == RTLCTimingIdle) return component == 0 ? (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / 100 + 1 : 1000;
     return (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / 5 + 1;
 }
 - (NSString *)pickerView:(UIPickerView *)picker titleForRow:(NSInteger)row forComponent:(NSInteger)component {
     if (self.kind != RTLCTimingIdle) return RTLCTimingDigits(RTLCTimingMin(self.kind) + 5 * row);
-    return [NSString stringWithFormat:@"%02ld", (long)(component == 0 ? row + 1 : row % 100)];
+    return [NSString stringWithFormat:@"%02ld", (long)(component == 0 ? row + RTLCTimingMin(self.kind) / 100 : row % 100)];
 }
 - (void)pickerView:(UIPickerView *)picker didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
     NSInteger value;
     if (self.kind == RTLCTimingIdle) {
-        NSInteger wholeRow = [picker selectedRowInComponent:0];
+        NSInteger wholeSeconds = [picker selectedRowInComponent:0] + RTLCTimingMin(self.kind) / 100;
         NSInteger current = [picker selectedRowInComponent:1];
-        NSInteger fraction = wholeRow + 1 == RTLCTimingMax(self.kind) / 100 ? 0 : current % 100;
+        NSInteger fraction = wholeSeconds == RTLCTimingMax(self.kind) / 100 ? 0 : current % 100;
         if (current < 100 || current >= 900 || current % 100 != fraction)
             [picker selectRow:500 + fraction inComponent:1 animated:NO];
-        value = (wholeRow + 1) * 100 + fraction;
+        value = wholeSeconds * 100 + fraction;
     } else {
         value = RTLCTimingMin(self.kind) + 5 * row;
     }
