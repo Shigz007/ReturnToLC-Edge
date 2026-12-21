@@ -97,6 +97,8 @@ static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
 }
 static const NSInteger RTLCSettingsGestureButtonTag = 205;
+static const CGFloat RTLCFooterHorizontalInset = 36;
+static const CGFloat RTLCFooterTopInset = 6, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap") : RTLCText(@"长按松手", @"Hold and Release");
 }
@@ -230,7 +232,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.sectionFooterHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedSectionFooterHeight = 0;
     self.title = RTLCText(@"侧键设置", @"Edge Button Settings");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
@@ -247,7 +249,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     if (section == 3) return self.sharingEnabled ? 2 : 1;
     return section == 0 || section == 1 ? 3 : 1;
 }
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+- (NSString *)footerTextForSection:(NSInteger)section {
     if (section == 0) return RTLCText(@"拖过刻度时会轻震，松手不会吸附。点右侧百分比可精确输入。活跃值会限制静止滑轨，但不会覆盖你保存的静止值。",
                                      @"Drag freely. Crossing a tick gives a light haptic without snapping. Tap the percentage on the right to enter an exact value. Active opacity limits the idle range without overwriting the saved idle value.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。双击模式下，单击会稍等片刻再返回。",
@@ -269,10 +271,12 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         label.accessibilityElementsHidden = !visible;
     }
 }
-- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
-    if (section != 2) return nil;
-    UITableViewHeaderFooterView *footer = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
-    NSArray<NSString *> *messages = @[
+- (NSArray<NSString *> *)footerMessagesForSection:(NSInteger)section {
+    if (section != 2) {
+        NSString *text = [self footerTextForSection:section];
+        return text ? @[text] : @[];
+    }
+    return @[
         RTLCText(@"默认关闭。仅尝试从截图和录屏中隐藏侧键。",
                  @"Off by default. Tries to hide only the edge button in screenshots and recordings."),
         RTLCText(@"实验渲染层不可用，已恢复正常显示。",
@@ -280,29 +284,55 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         RTLCText(@"已启用实验渲染层。请实际截屏或录屏确认；外观异常时可关闭。",
                  @"The experimental layer is active. Check a screenshot or recording and turn it off if the button looks wrong.")
     ];
+}
+- (UIFont *)footerFont {
+    return [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote compatibleWithTraitCollection:self.traitCollection];
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    NSArray<NSString *> *messages = [self footerMessagesForSection:section];
+    if (!messages.count) return 0;
+    UIEdgeInsets safe = tableView.safeAreaInsets;
+    CGFloat width = CGRectGetWidth(tableView.bounds) - safe.left - safe.right - 2 * RTLCFooterHorizontalInset;
+    if (width <= 0) return UITableViewAutomaticDimension;
+    UIFont *font = [self footerFont];
+    CGFloat textHeight = font.lineHeight;
+    for (NSString *message in messages) {
+        CGRect size = [message boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                                           options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                        attributes:@{NSFontAttributeName: font} context:nil];
+        textHeight = MAX(CGRectGetHeight(size), textHeight);
+    }
+    return ceil(textHeight) + RTLCFooterTopInset + RTLCFooterBottomInset;
+}
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    NSArray<NSString *> *messages = [self footerMessagesForSection:section];
+    if (!messages.count) return nil;
+    UITableViewHeaderFooterView *footer = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
     NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:messages.count];
     for (NSString *message in messages) {
         UILabel *label = [UILabel new];
         label.translatesAutoresizingMaskIntoConstraints = NO;
         label.numberOfLines = 0;
-        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        label.font = [self footerFont];
         label.adjustsFontForContentSizeCategory = YES;
         label.textColor = UIColor.secondaryLabelColor;
         label.text = message;
         label.isAccessibilityElement = YES;
         [footer.contentView addSubview:label];
-        UILayoutGuide *margins = footer.contentView.layoutMarginsGuide;
+        UILayoutGuide *safe = footer.contentView.safeAreaLayoutGuide;
         [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-            [label.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-            [label.topAnchor constraintEqualToAnchor:footer.contentView.topAnchor constant:6],
-            [label.bottomAnchor constraintLessThanOrEqualToAnchor:footer.contentView.bottomAnchor constant:-8]
+            [label.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:RTLCFooterHorizontalInset],
+            [label.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-RTLCFooterHorizontalInset],
+            [label.topAnchor constraintEqualToAnchor:footer.contentView.topAnchor constant:RTLCFooterTopInset],
+            [label.bottomAnchor constraintLessThanOrEqualToAnchor:footer.contentView.bottomAnchor constant:-RTLCFooterBottomInset]
         ]];
         [labels addObject:label];
     }
     // Keep the height of the longest status while showing just the current one.
-    self.captureFooterLabels = labels;
-    [self refreshCaptureFooter];
+    if (section == 2) {
+        self.captureFooterLabels = labels;
+        [self refreshCaptureFooter];
+    }
     return footer;
 }
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status {
@@ -597,6 +627,9 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
         UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
         UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
+        style.baseForegroundColor = UIColor.systemBlueColor;
+        mode.tintColor = UIColor.systemBlueColor;
+        mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
         style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
         mode.configuration = style;
         mode.tag = RTLCSettingsGestureButtonTag;
