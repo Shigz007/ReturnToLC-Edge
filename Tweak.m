@@ -293,8 +293,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         [footer.contentView addSubview:label];
         UILayoutGuide *margins = footer.contentView.layoutMarginsGuide;
         [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor constant:12],
-            [label.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor constant:-12],
+            [label.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [label.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
             [label.topAnchor constraintEqualToAnchor:footer.contentView.topAnchor constant:6],
             [label.bottomAnchor constraintLessThanOrEqualToAnchor:footer.contentView.bottomAnchor constant:-8]
         ]];
@@ -679,7 +679,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
             content.text = RTLCText(@"横屏避让灵动岛", @"Avoid Dynamic Island");
             toggle.on = self.islandAvoidance;
         } else {
-            content.text = RTLCText(@"截屏和录屏隐藏侧键（实验）", @"Hide in Capture (Experimental)");
+            content.text = RTLCText(@"截屏和录屏隐藏侧键（实验性）", @"Hide in Capture (Experimental)");
             toggle.on = self.captureRequested;
         }
         toggle.accessibilityLabel = content.text;
