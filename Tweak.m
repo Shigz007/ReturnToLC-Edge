@@ -127,7 +127,11 @@ static NSString *RTLCDiagnosticLanguage(id raw, NSString *missing) {
     return [code rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound ? code : missing;
 }
 static NSString *RTLCPreviewLanguageDiagnostic(void) {
-    NSString *missing = RTLCText(@"未读到", @"Unavailable", @"未讀到", @"取得できません", @"읽을 수 없음");
+    NSString *missing = RTLCText(@"未读到",
+            @"Unavailable",
+            @"未讀到",
+            @"未取得",
+            @"읽지 못함");
     NSUserDefaults *host = [NSUserDefaults respondsToSelector:@selector(lcUserDefaults)]
         ? [NSUserDefaults lcUserDefaults] : nil;
     NSDictionary *guest = [NSUserDefaults respondsToSelector:@selector(guestAppInfo)]
@@ -137,15 +141,23 @@ static NSString *RTLCPreviewLanguageDiagnostic(void) {
     NSString *guestLanguage = RTLCDiagnosticLanguage(guest[@"LCSelectedLanguage"], missing);
     NSString *preferred = RTLCDiagnosticLanguage(NSLocale.preferredLanguages, missing);
     return [NSString stringWithFormat:RTLCText(@"语言对照（仅测试）\nLiveContainer 语言偏好：%@\n容器 App 指定语言：%@\n此进程首选语言：%@",
-            @"Language check (test only)\nLiveContainer preference: %@\nGuest app override: %@\nPreferred language in this process: %@",
-            @"語言對照（僅供測試）\nLiveContainer 語言偏好：%@\n容器 App 指定語言：%@\n此程序偏好語言：%@",
-            @"言語の確認（テスト用）\nLiveContainer の言語設定：%@\nゲストアプリの指定言語：%@\nこのプロセスの優先言語：%@",
-            @"언어 확인(테스트 전용)\nLiveContainer 언어 설정: %@\n게스트 앱의 지정 언어: %@\n이 프로세스의 선호 언어: %@"),
+            @"Language Debug (Test Only)\nLiveContainer Language Preference: %@\nContainer App Language: %@\nProcess Preferred Language: %@",
+            @"語言對照（僅測試）\nLiveContainer 語言偏好：%@\n容器 App 指定語言：%@\n此程序首選語言：%@",
+            @"言語参照（テスト専用）\nLiveContainer の言語設定：%@\nコンテナ App の指定言語：%@\nこのプロセスの優先言語：%@",
+            @"언어 대조(테스트 전용)\nLiveContainer 언어 기본 설정: %@\n컨테이너 앱 지정 언어: %@\n현재 프로세스 기본 언어: %@"),
             hostLanguage, guestLanguage, preferred];
 }
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
-    return doubleTap ? RTLCText(@"双击", @"Double Tap", @"點兩下", @"ダブルタップ", @"두 번 탭") : RTLCText(@"长按松手", @"Hold and Release", @"長按後放開", @"長押しして放す", @"길게 누른 뒤 떼기");
+    return doubleTap ? RTLCText(@"双击",
+            @"Double-Tap",
+            @"點兩下",
+            @"ダブルタップ",
+            @"두 번 탭") : RTLCText(@"长按松手",
+            @"Hold & Release",
+            @"長按放開",
+            @"長押しして離す",
+            @"길게 누른 뒤 떼기");
 }
 static NSDirectionalEdgeInsets RTLCPillInsets(void) { return NSDirectionalEdgeInsetsMake(6, 12, 6, 12); }
 static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
@@ -272,10 +284,26 @@ static NSArray<NSString *> *RTLCKeysForReset(RTLCResetScope scope) {
 }
 static NSString *RTLCResetTitle(RTLCResetScope scope) {
     switch (scope) {
-        case RTLCResetPosition: return RTLCText(@"仅恢复停靠位置", @"Reset Position Only", @"僅恢復停靠位置", @"位置のみリセット", @"위치만 재설정");
-        case RTLCResetAppearance: return RTLCText(@"仅恢复外观", @"Reset Appearance Only", @"僅恢復外觀", @"外観のみリセット", @"모양만 재설정");
-        case RTLCResetBehavior: return RTLCText(@"仅恢复操作设置", @"Reset Behavior Only", @"僅恢復操作設定", @"操作設定のみリセット", @"동작 설정만 재설정");
-        case RTLCResetAll: return RTLCText(@"恢复全部默认设置", @"Restore All Defaults", @"恢復所有預設設定", @"すべて初期設定に戻す", @"모두 기본값으로 복원");
+        case RTLCResetPosition: return RTLCText(@"仅恢复停靠位置",
+            @"Reset Position Only",
+            @"僅恢復停靠位置",
+            @"位置のみリセット",
+            @"위치만 초기화");
+        case RTLCResetAppearance: return RTLCText(@"仅恢复外观设置",
+            @"Reset Appearance Only",
+            @"僅恢復外觀設定",
+            @"外観設定のみリセット",
+            @"외관 설정만 초기화");
+        case RTLCResetBehavior: return RTLCText(@"仅恢复操作设置",
+            @"Reset Controls Only",
+            @"僅恢復操作設定",
+            @"操作設定のみリセット",
+            @"조작 설정만 초기화");
+        case RTLCResetAll: return RTLCText(@"恢复全部默认设置",
+            @"Reset All to Defaults",
+            @"恢復全部預設設定",
+            @"すべて初期設定に戻す",
+            @"모든 설정 초기화");
     }
     return @"";
 }
@@ -293,10 +321,26 @@ static NSInteger RTLCTimingClamp(RTLCTimingKind kind, NSInteger value) {
     return kind == RTLCTimingIdle ? (bounded / 100) * 100 : bounded;
 }
 static NSString *RTLCTimingTitle(RTLCTimingKind kind) {
-    if (kind == RTLCTimingIdle) return RTLCText(@"收起延时", @"Retraction Delay", @"收起延遲", @"収納までの時間", @"접기 대기 시간");
-    if (kind == RTLCTimingDrag) return RTLCText(@"拖动解锁时长", @"Hold to Drag", @"拖動解鎖時間", @"ドラッグ開始まで", @"드래그 잠금 해제 시간");
-    if (kind == RTLCTimingHold) return RTLCText(@"长按时长", @"Hold Duration", @"長按時間", @"長押し時間", @"길게 누르는 시간");
-    return RTLCText(@"双击间隔", @"Double-Tap Interval", @"雙擊間隔", @"ダブルタップ間隔", @"두 번 탭 간격");
+    if (kind == RTLCTimingIdle) return RTLCText(@"收起延时",
+            @"Retraction Delay",
+            @"收起延遲",
+            @"収納までの時間",
+            @"접기 지연 시간");
+    if (kind == RTLCTimingDrag) return RTLCText(@"拖动解锁时长",
+            @"Drag Unlock Delay",
+            @"拖動解鎖時長",
+            @"ドラッグ解除時間",
+            @"드래그 잠금 해제 시간");
+    if (kind == RTLCTimingHold) return RTLCText(@"长按时长",
+            @"Hold Duration",
+            @"長按時長",
+            @"長押し時間",
+            @"길게 누르기 시간");
+    return RTLCText(@"双击间隔",
+            @"Double-Tap Interval",
+            @"點兩下間隔",
+            @"ダブルタップ間隔",
+            @"두 번 탭 간격");
 }
 static NSString *RTLCTimingDigits(NSInteger value) {
     return [NSString stringWithFormat:@"%ld.%02ld", (long)(value / 100), (long)(value % 100)];
@@ -369,6 +413,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
 @property(nonatomic, copy) NSArray<UILabel *> *captureFooterLabels, *behaviorFooterLabels;
+@property(nonatomic, weak) UILabel *globalFooterLabel;
 @property(nonatomic) CGFloat footerAlignmentTableWidth;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *footerLeadingBySection;
 @property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
@@ -404,7 +449,11 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [super viewDidLoad];
     self.noticeVisible = [self showsGlobalNotice];
     self.tableView.estimatedSectionFooterHeight = 0;
-    self.title = RTLCText(@"侧键设置", @"Edge Button Settings", @"側鍵設定", @"サイドボタンの設定", @"사이드 버튼 설정");
+    self.title = RTLCText(@"侧键设置",
+            @"Edge Button Settings",
+            @"側鍵設定",
+            @"エッジボタン設定",
+            @"엣지 버튼 설정");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
 }
@@ -471,11 +520,31 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self refreshGlobalNotice];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == RTLCAppearanceSection) return RTLCText(@"外观", @"Appearance", @"外觀", @"外観", @"모양");
-    if (section == RTLCBehaviorSection) return RTLCText(@"侧键行为", @"Edge Button Behavior", @"側鍵行為", @"サイドボタンの動作", @"사이드 버튼 동작");
-    if (section == RTLCEntrySection) return RTLCText(@"进入设置", @"Open Settings", @"開啟設定", @"設定を開く", @"설정 열기");
-    if (section == RTLCGlobalSection) return RTLCText(@"全局设置", @"Global Settings", @"全域設定", @"共通設定", @"전역 설정");
-    if (section == RTLCCaptureSection) return RTLCText(@"实验性", @"Experimental", @"實驗性", @"試験的機能", @"실험적 기능");
+    if (section == RTLCAppearanceSection) return RTLCText(@"外观",
+            @"Appearance",
+            @"外觀",
+            @"外観",
+            @"외관");
+    if (section == RTLCBehaviorSection) return RTLCText(@"侧键行为",
+            @"Edge Button Behavior",
+            @"側鍵行為",
+            @"エッジボタンの動作",
+            @"엣지 버튼 동작");
+    if (section == RTLCEntrySection) return RTLCText(@"进入设置",
+            @"Open Settings",
+            @"進入設定",
+            @"設定を開く",
+            @"설정 열기");
+    if (section == RTLCGlobalSection) return RTLCText(@"全局设置",
+            @"Global Settings",
+            @"全域設定",
+            @"グローバル設定",
+            @"전역 설정");
+    if (section == RTLCCaptureSection) return RTLCText(@"实验性",
+            @"Experimental",
+            @"實驗性",
+            @"実験的",
+            @"실험적");
     return nil;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
@@ -511,28 +580,35 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
             @"右側のパーセンテージをタップすると数値を直接入力できます。静止時の上限はアクティブ値に従いますが、元の静止値は上書きされません。",
             @"오른쪽 퍼센트를 탭하면 정확한 값을 입력할 수 있습니다. 대기 상태의 상한은 활성 값에 맞춰지지만, 원래의 대기 값은 덮어쓰지 않습니다.");
     if (section == RTLCGlobalSection) {
-        if (!self.sharingAvailable) return RTLCText(@"当前 LiveContainer 环境不支持跨 App 共享设置。",
-                @"This LiveContainer environment doesn’t support sharing settings across apps.",
-                @"目前的 LiveContainer 環境不支援跨 App 共享設定。",
-                @"この LiveContainer 環境ではアプリ間で設定を共有できません。",
-                @"현재 LiveContainer 환경에서는 앱 간 설정 공유가 지원되지 않습니다.");
-        return RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置；在任一 App 中修改某项时，仅该项会同时更新到全局设置和该 App 的独立设置。关闭后，各 App 使用各自的独立设置。\n\n排除此 App 后，它会使用自己的设置和位置。取消排除后，它会重新使用当前的全局设置和位置。",
-            @"When enabled, this app's settings and position become the global settings. When you change an item in any app, only that item updates both global settings and that app's per-app settings. When disabled, each app uses its own per-app settings.\n\nAn excluded app uses its own settings and position. Removing the exclusion restores the current global settings and position.",
-            @"開啟後，將目前 App 的設定與位置作為全域設定；在任一 App 中修改某項時，僅該項會同時更新至全域設定與該 App 的獨立設定。關閉後，各 App 使用各自的獨立設定。\n\n排除此 App 後，它會使用自己的設定和位置。取消排除後，它會重新使用目前的全域設定和位置。",
-            @"オンにすると、この App の設定と位置がグローバル設定になります。いずれかの App で項目を変更すると、その項目のみグローバル設定とその App の個別設定の両方に反映されます。オフにすると、各 App はそれぞれの個別設定を使用します。\n\n除外したアプリは個別の設定と位置を使います。除外を解除すると、現在のグローバル設定と位置を再び使います。",
-            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 어느 앱에서든 항목을 변경하면 해당 항목만 전역 설정과 그 앱의 개별 설정에 함께 반영됩니다. 끄면 각 앱이 저마다의 개별 설정을 사용합니다.\n\n제외한 앱은 자체 설정과 위치를 사용합니다. 제외를 해제하면 현재 전역 설정과 위치를 다시 사용합니다.");
+        if (!self.sharingAvailable) return RTLCText(@"当前 LiveContainer 环境不支持跨 App 全局设置。",
+            @"This LiveContainer environment doesn't support cross-app global settings.",
+            @"目前 LiveContainer 環境不支援跨 App 全域設定。",
+            @"この LiveContainer 環境では App 間のグローバル設定に対応していません。",
+            @"현재 LiveContainer 환경에서는 앱 간 전역 설정을 지원하지 않습니다.");
+        NSString *base = RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置；在任一 App 中修改某项时，仅该项会同时更新到全局设置和该 App 的独立设置。关闭后，各 App 使用各自的独立设置。",
+            @"When enabled, this app's settings and position become the global settings. When you change an item in any app, only that item updates both global settings and that app's per-app settings. When disabled, each app uses its own per-app settings.",
+            @"開啟後，將目前 App 的設定與位置作為全域設定；在任一 App 中修改某項時，僅該項會同時更新至全域設定與該 App 的獨立設定。關閉後，各 App 使用各自的獨立設定。",
+            @"オンにすると、この App の設定と位置がグローバル設定になります。いずれかの App で項目を変更すると、その項目のみグローバル設定とその App の個別設定の両方に反映されます。オフにすると、各 App はそれぞれの個別設定を使用します。",
+            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 어느 앱에서든 항목을 변경하면 해당 항목만 전역 설정과 그 앱의 개별 설정에 함께 반영됩니다. 끄면 각 앱이 저마다의 개별 설정을 사용합니다.");
+        if (!self.sharingEnabled) return base;
+        NSString *exclusion = RTLCText(@"开启「排除此 App」后，当前 App 使用独立设置，不影响其他 App；取消排除后会重新使用全局设置。",
+            @"Turning on \"Exclude This App\" lets this app use its own per-app settings without affecting other apps. Turning it off resumes using global settings.",
+            @"開啟「排除此 App」後，目前 App 使用獨立設定，不影響其他 App；取消排除後會重新使用全域設定。",
+            @"「この App を除外」をオンにすると、他の App に影響せずこの App のみ個別設定を使用します。オフにすると再びグローバル設定を使用します。",
+            @"‘이 앱 제외’를 켜면 다른 앱에 영향을 주지 않고 이 앱만 개별 설정을 사용합니다. 끄면 다시 전역 설정을 사용합니다.");
+        return [NSString stringWithFormat:@"%@\n\n%@", base, exclusion];
     }
-    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别。若当前 App 正在使用全局设置，也会同步重置该类别的共享设置。",
-            @"Resets only the selected category. If this app is using global settings, that category’s shared values are reset too.",
-            @"僅恢復所選類別。若目前 App 正在使用全域設定，也會同步重置該類別的共享設定。",
-            @"選んだカテゴリだけを初期設定に戻します。このアプリが共通設定を使用している場合は、そのカテゴリの共有設定もリセットされます。",
-            @"선택한 범주만 재설정합니다. 현재 앱에서 전역 설정을 사용 중이면 해당 범주의 공유 설정도 재설정됩니다.");
+    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别，不会关闭全局设置，也不影响截屏和录屏隐藏。若当前 App 正在使用全局设置，也会同步恢复全局设置中的该类别。",
+            @"Resets only the selected category without turning off global settings or affecting screenshot and recording hiding. If this app is using global settings, the same category in global settings is also reset.",
+            @"僅恢復所選類別，不會關閉全域設定，也不影響截圖和螢幕錄影隱藏。若目前 App 正在使用全域設定，也會同步恢復全域設定中的該類別。",
+            @"選択したカテゴリのみリセットします。グローバル設定はオフにならず、スクリーンショット・画面収録での非表示にも影響しません。この App がグローバル設定を使用している場合、グローバル設定の該当カテゴリも同時にリセットされます。",
+            @"선택한 항목만 초기화하며, 전역 설정을 끄거나 스크린샷 및 화면 기록 숨기기에 영향을 주지 않습니다. 이 앱이 전역 설정을 사용 중인 경우 전역 설정의 해당 항목도 함께 초기화됩니다.");
     if (section == RTLCFullResetSection) {
         NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
-                @"Restores all default edge button settings and the position for this app, turns off global settings, and clears the exclusion list. Other apps’ individual settings are unchanged.",
-                @"將目前 App 的所有側鍵設定和位置恢復預設，關閉全域設定並清空排除清單，不影響其他 App 的個別設定。",
-                @"このアプリのサイドボタンの設定と位置をすべて初期設定に戻し、共通設定をオフにして除外リストを消去します。他のアプリの個別設定は変わりません。",
-                @"현재 앱의 사이드 버튼 설정과 위치를 모두 기본값으로 복원하고, 전역 설정을 끄고 제외 목록을 비웁니다. 다른 앱의 개별 설정은 변경되지 않습니다.");
+            @"Resets all edge button settings and position for this app to defaults, disables global settings, and clears the exclusion list without affecting other apps' per-app settings.",
+            @"將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
+            @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
+            @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
         return [NSString stringWithFormat:@"%@\n\n%@", help, RTLCPreviewLanguageDiagnostic()];
     }
     return nil;
@@ -555,10 +631,10 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 - (NSArray<NSString *> *)footerMessagesForSection:(NSInteger)section {
     if (section == RTLCBehaviorSection) {
         NSString *drag = RTLCText(@"按住侧键，轻震后即可拖动。",
-            @"Hold the edge button until you feel a light tap, then drag.",
+            @"Hold the edge button until you feel a light tap to drag.",
             @"按住側鍵，輕震後即可拖動。",
             @"エッジボタンを長押しし、軽く振動したらドラッグできます。",
-            @"엣지 버튼을 길게 눌러 가볍게 진동이 울리면 드래그할 수 있습니다.");
+            @"엣지 버튼을 길게 눌러 가벼운 진동이 울리면 드래그할 수 있습니다.");
         NSArray *landscape = @[
             RTLCText(@"横屏避让已关闭，横屏时不会自动换边避让灵动岛。",
             @"Dynamic Island avoidance is off. The button won't automatically switch sides in landscape.",
@@ -586,31 +662,31 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
             [messages addObject:[NSString stringWithFormat:@"%@ %@\n\n%@", drag, rotation, retraction]];
         return messages;
     }
-    if (section == RTLCEntrySection) return @[RTLCText(@"双击：在设定间隔内双击侧键即可打开设置。单击会等该间隔结束后再返回。\n\n长按松手：按住侧键达到设定时长后，原地松手即可打开设置。拖动过侧键就不会打开设置。",
-        @"Double-tap: Double-tap within the selected interval to open settings. A single tap waits for the interval to end before returning.\n\nHold and release: Hold the button in place for the selected duration, then release. Dragging the button won’t open settings.",
-        @"點兩下：在設定間隔內點側鍵兩下即可開啟設定。點一下會等到間隔結束再返回。\n\n長按放開：按住達到設定時間後在原處放開即可開啟設定。拖動側鍵不會開啟設定。",
-        @"ダブルタップ：設定した間隔内にダブルタップすると設定が開きます。シングルタップは間隔が過ぎてから戻ります。\n\n長押しして放す：指定時間だけ長押しし、その場で指を放すと設定が開きます。ドラッグすると開きません。",
-        @"두 번 탭: 설정한 간격 안에 두 번 탭하면 설정이 열립니다. 한 번만 탭하면 간격이 끝난 뒤 돌아갑니다.\n\n길게 눌렀다 떼기: 정해진 시간 동안 누른 뒤 그 자리에서 손을 떼면 설정이 열립니다. 드래그하면 열리지 않습니다.")];
+    if (section == RTLCEntrySection) return @[RTLCText(@"双击：在设定间隔内双击侧键即可打开设置；单击返回会在该间隔结束后触发。\n\n长按松手：按住侧键达到设定时长后，原地松手即可打开设置；拖动过侧键则不会触发。",
+            @"Double-Tap: Double-tap the edge button within the set interval to open Settings. Single-tap to return triggers after the interval ends.\n\nHold & Release: Hold the edge button for the set duration, then release in place to open Settings. Dragging cancels it.",
+            @"點兩下：在設定間隔內點兩下側鍵即可開啟設定；單點返回會在該間隔結束後觸發。\n\n長按放開：按住側鍵達到設定時長後，原地放開即可開啟設定；拖動過側鍵則不會觸發。",
+            @"ダブルタップ：設定した間隔内にエッジボタンをダブルタップすると設定が開きます。シングルタップでの戻る動作はその間隔の経過後に実行されます。\n\n長押しして離す：エッジボタンを設定時間まで長押しし、そのまま指を離すと設定が開きます。ドラッグした場合は開きません。",
+            @"두 번 탭: 설정된 간격 안에 엣지 버튼을 두 번 탭하면 설정이 열립니다. 한 번 탭해 돌아가는 동작은 해당 간격이 지난 뒤 실행됩니다.\n\n길게 누른 뒤 떼기: 엣지 버튼을 설정 시간만큼 길게 누른 뒤 제자리에서 손을 떼면 설정이 열립니다. 드래그한 경우에는 열리지 않습니다.")];
     if (section != RTLCCaptureSection) {
         NSString *value = [self footerTextForSection:section];
         return value ? @[value] : @[];
     }
     return @[
         RTLCText(@"默认关闭。开启后会尝试在截屏和录屏中隐藏侧键。",
-                @"Off by default. When on, the plugin tries to hide the edge button in screenshots and screen recordings.",
-                @"預設關閉。開啟後會嘗試在截圖和螢幕錄影中隱藏側鍵。",
-                @"初期設定ではオフです。オンにすると、スクリーンショットや画面収録でサイドボタンが写らないよう試みます。",
-                @"기본값은 꺼짐입니다. 켜면 스크린샷이나 화면 기록에서 사이드 버튼을 숨기도록 시도합니다."),
+            @"Off by default. When enabled, tries to hide the edge button from screenshots and screen recordings.",
+            @"預設關閉。開啟後會嘗試在截圖和螢幕錄影中隱藏側鍵。",
+            @"初期設定ではオフです。オンにすると、スクリーンショットや画面収録からエッジボタンを隠すことを試みます。",
+            @"기본값은 꺼짐입니다. 켜면 스크린샷과 화면 기록에서 엣지 버튼을 숨기도록 시도합니다."),
         RTLCText(@"当前环境不支持此实验功能，已恢复正常显示。",
-                @"This experimental feature is unavailable in the current environment. The button is back to normal display.",
-                @"目前環境不支援此實驗功能，已恢復正常顯示。",
-                @"現在の環境ではこの試験機能を利用できないため、通常の表示に戻しました。",
-                @"현재 환경에서는 이 실험 기능이 지원되지 않아 일반 표시로 돌아갔습니다."),
+            @"This experimental feature isn't available in the current environment. Normal display has been restored.",
+            @"目前環境不支援此實驗功能，已恢復正常顯示。",
+            @"現在の環境ではこの実験的機能を利用できないため、通常表示に戻しました。",
+            @"현재 환경에서는 이 실험적 기능을 사용할 수 없어 일반 표시로 복원되었습니다."),
         RTLCText(@"已开启隐藏，请实际截屏或录屏确认效果；若显示异常可随时关闭。",
-                @"Hiding is on. Take a screenshot or screen recording to check the result. Turn it off at any time if the button looks wrong.",
-                @"已開啟隱藏，請實際截圖或錄影確認效果；若顯示異常，可隨時關閉。",
-                @"非表示機能をオンにしました。スクリーンショットや画面収録で確認し、表示に問題があればいつでもオフにできます。",
-                @"숨기기가 켜져 있습니다. 스크린샷이나 화면 기록으로 효과를 확인하세요. 표시가 이상하면 언제든지 끌 수 있습니다.")
+            @"Hiding is enabled. Take a screenshot or recording to verify, and turn it off if visuals look wrong.",
+            @"已開啟隱藏，請實際截圖或螢幕錄影確認效果；若顯示異常可隨時關閉。",
+            @"非表示が有効です。実際にスクリーンショットや画面収録で確認し、表示に異常があればオフにしてください。",
+            @"숨김이 켜져 있습니다. 직접 스크린샷이나 화면 기록으로 확인하고, 표시가 이상하면 끌 수 있습니다.")
     ];
 }
 - (UIFont *)footerFont {
@@ -720,6 +796,8 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     } else if (section == RTLCBehaviorSection) {
         self.behaviorFooterLabels = labels;
         [self refreshBehaviorFooter];
+    } else if (section == RTLCGlobalSection) {
+        self.globalFooterLabel = labels.firstObject;
     }
     return footer;
 }
@@ -734,9 +812,21 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
                                      self.sizePercent, self.activePercent, self.idlePercent, self.previewIdle);
 }
 - (NSString *)appearanceName:(NSInteger)row {
-    if (row == 0) return RTLCText(@"侧键大小", @"Button Size", @"側鍵大小", @"ボタンのサイズ", @"버튼 크기");
-    if (row == 1) return RTLCText(@"活跃不透明度", @"Active Opacity", @"使用中不透明度", @"操作時の不透明度", @"사용 중 불투명도");
-    return RTLCText(@"静止不透明度", @"Idle Opacity", @"閒置不透明度", @"待機時の不透明度", @"대기 중 불투명도");
+    if (row == 0) return RTLCText(@"侧键大小",
+            @"Button Size",
+            @"側鍵大小",
+            @"ボタンサイズ",
+            @"버튼 크기");
+    if (row == 1) return RTLCText(@"活跃不透明度",
+            @"Active Opacity",
+            @"活躍不透明度",
+            @"アクティブ時の不透明度",
+            @"활성 불투명도");
+    return RTLCText(@"静止不透明度",
+            @"Idle Opacity",
+            @"靜止不透明度",
+            @"静止時の不透明度",
+            @"대기 불투명도");
 }
 - (NSInteger)appearancePercent:(NSInteger)row {
     return row == 0 ? self.sizePercent : row == 1 ? self.activePercent : RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
@@ -869,10 +959,10 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     NSInteger row = button.tag - 200, lo = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
     NSInteger hi = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
     NSString *message = [NSString stringWithFormat:RTLCText(@"请输入 %ld–%ld 之间的整数百分比。",
-            @"Enter a whole percentage from %ld to %ld.",
-            @"請輸入 %ld 至 %ld 之間的整數百分比。",
-            @"%ld〜%ld の範囲で整数のパーセント値を入力してください。",
-            @"%ld~%ld 사이의 정수 백분율을 입력하세요."),
+            @"Enter a whole percentage between %ld and %ld.",
+            @"請輸入 %ld–%ld 之間的整數百分比。",
+            @"%ld〜%ld の整数（%%）を入力してください。",
+            @"%ld–%ld 사이의 정수 퍼센트를 입력하세요."),
                                                     (long)lo, (long)hi];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self appearanceName:row]
                                       message:message preferredStyle:UIAlertControllerStyleAlert];
@@ -1118,9 +1208,21 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self presentViewController:chooser animated:YES completion:nil];
 }
 - (NSString *)titleForDepth:(NSInteger)depth {
-    if (depth == 0) return RTLCText(@"浅", @"Shallow", @"淺", @"浅い", @"얕게");
-    if (depth == 2) return RTLCText(@"深", @"Deep", @"深", @"深い", @"깊게");
-    return RTLCText(@"标准", @"Standard", @"標準", @"標準", @"표준");
+    if (depth == 0) return RTLCText(@"浅",
+            @"Shallow",
+            @"淺",
+            @"浅い",
+            @"얕게");
+    if (depth == 2) return RTLCText(@"深",
+            @"Deep",
+            @"深",
+            @"深い",
+            @"깊게");
+    return RTLCText(@"标准",
+            @"Standard",
+            @"標準",
+            @"標準",
+            @"표준");
 }
 - (void)updateDepthButton:(UIButton *)button {
     if (!button) return;
@@ -1151,11 +1253,11 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == RTLCNoticeSection) {
-        content.text = RTLCText(@"当前使用全局设置，修改会更新当前 App 的独立设置并同步到全局。",
-            @"Global settings are active. Changes update this app's per-app settings and sync globally.",
-            @"目前使用全域設定，修改會更新目前 App 的獨立設定並同步至全域。",
-            @"グローバル設定が有効です。変更するとこの App の個別設定が更新され、グローバルにも同期されます。",
-            @"전역 설정을 사용 중입니다. 변경하면 이 앱의 개별 설정이 업데이트되고 전역 설정에도 동기화됩니다.");
+        content.text = RTLCText(@"当前使用全局设置，改动的项目会更新到当前 App 的独立设置并同步到全局。",
+            @"Global settings are active. Only the items you change will update this app's per-app settings and sync globally.",
+            @"目前使用全域設定，變動的項目會更新至目前 App 的獨立設定並同步至全域。",
+            @"グローバル設定が有効です。変更した項目のみこの App の個別設定に反映され、グローバルにも同期されます。",
+            @"전역 설정을 사용 중입니다. 변경한 항목만 이 앱의 개별 설정에 반영되고 전역 설정에도 동기화됩니다.");
         content.textProperties.color = UIColor.secondaryLabelColor;
         content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
         content.textProperties.numberOfLines = 0;
@@ -1164,7 +1266,11 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         RTLCCompactNoticeButton *button = [[RTLCCompactNoticeButton alloc] initWithFrame:CGRectZero];
         UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
         style.baseForegroundColor = UIColor.systemBlueColor;
-        style.title = RTLCText(@"编辑", @"Edit", @"編輯", @"編集", @"편집");
+        style.title = RTLCText(@"编辑",
+            @"Edit",
+            @"編輯",
+            @"編集",
+            @"편집");
         style.buttonSize = UIButtonConfigurationSizeSmall;
         style.contentInsets = RTLCPillInsets();
         style.titleLineBreakMode = NSLineBreakByTruncatingTail;
@@ -1191,8 +1297,16 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     BOOL depthRow = path.section == RTLCBehaviorSection && path.row == 4;
     if (depthRow || (path.section == RTLCEntrySection && path.row == 0)) {
         content.text = depthRow
-            ? RTLCText(@"收起深度", @"Retraction Depth", @"收起深度", @"収納の深さ", @"접기 깊이")
-            : RTLCText(@"进入方式", @"Gesture", @"開啟方式", @"開く方法", @"열기 방식");
+            ? RTLCText(@"收起深度",
+            @"Retraction Depth",
+            @"收起深度",
+            @"収納の深さ",
+            @"접기 깊이")
+            : RTLCText(@"进入方式",
+            @"Trigger",
+            @"進入方式",
+            @"開き方",
+            @"열기 방식");
         content.textProperties.numberOfLines = 0;
         cell.contentConfiguration = content;
 
@@ -1261,20 +1375,40 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         UISwitch *toggle = [UISwitch new];
         toggle.tag = path.section == RTLCGlobalSection ? 3 + path.row : path.section == RTLCCaptureSection ? 2 : (path.row == 2 ? 0 : 1);
         if (toggle.tag == 3) {
-            content.text = RTLCText(@"统一所有 App 的设置与位置", @"Share Settings and Position", @"共享設定與位置", @"設定と位置を共有", @"설정 및 위치 공유");
+            content.text = RTLCText(@"统一所有 App 的设置与位置",
+            @"Sync Settings & Position Across All Apps",
+            @"統一所有 App 的設定與位置",
+            @"すべての App で設定と位置を統一",
+            @"모든 앱에서 설정 및 위치 통합");
             toggle.on = self.sharingEnabled;
             toggle.enabled = self.sharingAvailable;
         } else if (toggle.tag == 4) {
-            content.text = RTLCText(@"排除此 App", @"Exclude This App", @"排除此 App", @"このアプリを除外", @"이 앱 제외");
+            content.text = RTLCText(@"排除此 App",
+            @"Exclude This App",
+            @"排除此 App",
+            @"この App を除外",
+            @"이 앱 제외");
             toggle.on = self.sharingExcluded;
         } else if (toggle.tag == 0) {
-            content.text = RTLCText(@"闲置收起", @"Idle Retraction", @"閒置收起", @"待機時に収納", @"대기 시 자동 접기");
+            content.text = RTLCText(@"闲置收起",
+            @"Idle Retraction",
+            @"閒置收起",
+            @"待機時の収納",
+            @"대기 시 접기");
             toggle.on = self.idleRetraction;
         } else if (toggle.tag == 1) {
-            content.text = RTLCText(@"横屏避让灵动岛", @"Avoid Dynamic Island", @"橫向避開動態島", @"横向きで Dynamic Island を避ける", @"가로 화면에서 Dynamic Island 피하기");
+            content.text = RTLCText(@"横屏避让灵动岛",
+            @"Avoid Dynamic Island in Landscape",
+            @"橫向避讓動態島",
+            @"横画面で Dynamic Island を回避",
+            @"가로 화면에서 Dynamic Island 회피");
             toggle.on = self.islandAvoidance;
         } else {
-            content.text = RTLCText(@"截屏和录屏隐藏侧键", @"Hide Edge Button in Captures", @"截圖和錄影時隱藏側鍵", @"撮影・収録時にサイドボタンを非表示", @"캡처·기록 시 사이드 버튼 숨기기");
+            content.text = RTLCText(@"截屏和录屏隐藏侧键",
+            @"Hide in Screenshots & Recordings",
+            @"截圖和螢幕錄影隱藏側鍵",
+            @"スクリーンショットと画面収録で非表示",
+            @"스크린샷 및 화면 기록에서 숨기기");
             toggle.on = self.captureRequested;
         }
         toggle.accessibilityLabel = content.text;
@@ -1289,12 +1423,16 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     if (sender.tag >= 3) {
         if (!self.onSharingChange || !self.onSharingChange(sender.tag == 3, sender.isOn)) {
             [sender setOn:!sender.isOn animated:YES];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能保存", @"Could Not Save", @"無法儲存", @"保存できませんでした", @"저장할 수 없음")
-                message:RTLCText(@"暂时无法保存共享设置，请重试。",
-                        @"Shared settings couldn’t be saved. Try again.",
-                        @"暫時無法儲存共享設定，請再試一次。",
-                        @"共有設定を保存できませんでした。もう一度お試しください。",
-                        @"현재 공유 설정을 저장할 수 없습니다. 다시 시도하세요.")
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能保存",
+            @"Couldn't Save",
+            @"無法儲存",
+            @"保存できませんでした",
+            @"저장할 수 없음")
+                message:RTLCText(@"暂时无法保存全局设置，请重试。",
+            @"Unable to save global settings right now. Please try again.",
+            @"暫時無法儲存全域設定，請重試。",
+            @"現在グローバル設定を保存できません。もう一度お試しください。",
+            @"지금은 전역 설정을 저장할 수 없습니다. 다시 시도해 주세요.")
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
             [self presentViewController:alert animated:YES completion:nil];
@@ -1331,6 +1469,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         if (self.sharingEnabled != wasSharing || self.idleRetraction != idleWasOn) {
             [self.tableView beginUpdates];
             if (self.sharingEnabled != wasSharing) {
+                self.globalFooterLabel.text = [self footerTextForSection:RTLCGlobalSection];
                 NSIndexPath *exclusion = [NSIndexPath indexPathForRow:1 inSection:RTLCGlobalSection];
                 if (self.sharingEnabled) [self.tableView insertRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
                 else [self.tableView deleteRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
@@ -1368,12 +1507,16 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 }
 - (void)performRestoreDefaults:(RTLCResetScope)scope {
     if (self.onReset && self.onReset(scope)) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能恢复默认", @"Could Not Reset", @"無法恢復預設設定", @"初期設定に戻せませんでした", @"기본값으로 복원할 수 없음")
-        message:RTLCText(@"暂时无法保存共享设置，原有设置未改动。",
-                @"Shared settings couldn’t be saved. Your settings were not changed.",
-                @"暫時無法儲存共享設定，原有設定未變更。",
-                @"共有設定を保存できなかったため、元の設定は変更されていません。",
-                @"현재 공유 설정을 저장할 수 없어 기존 설정은 변경되지 않았습니다.")
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能恢复默认",
+            @"Couldn't Reset",
+            @"無法恢復預設",
+            @"リセットできませんでした",
+            @"초기화할 수 없음")
+        message:RTLCText(@"暂时无法保存全局设置，原有设置未改动。",
+            @"Unable to save global settings right now. Existing settings were not changed.",
+            @"暫時無法儲存全域設定，原有設定未變動。",
+            @"現在グローバル設定を保存できません。元の設定は変更されていません。",
+            @"지금은 전역 설정을 저장할 수 없습니다. 기존 설정은 변경되지 않았습니다.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1387,15 +1530,19 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     }
     if (scope != RTLCResetAll || self.presentedViewController) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCResetTitle(RTLCResetAll)
-        message:RTLCText(@"这会恢复当前 App 的侧键设置和位置，关闭全局设置并清空排除名单。其他 App 的独立设置不受影响。",
-            @"This resets the edge button settings and position for this app, turns off global settings, and clears the exclusion list. Other apps’ individual settings are unaffected.",
-            @"這會恢復目前 App 的側鍵設定與位置、關閉全域設定並清空排除名單。其他 App 的獨立設定不受影響。",
-            @"この App のエッジボタンの設定と位置を初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
-            @"이 앱의 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.")
+        message:RTLCText(@"这会将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
+            @"This will reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' per-app settings.",
+            @"這會將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
+            @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
+            @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소") style:UIAlertActionStyleCancel handler:nil]];
     __weak RTLCSettingsController *weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"恢复全部", @"Restore All", @"恢復全部", @"すべてリセット", @"모두 복원")
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"恢复全部",
+            @"Reset All",
+            @"恢復全部",
+            @"すべて戻す",
+            @"모두 초기화")
         style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
             [weakSelf performRestoreDefaults:RTLCResetAll];
         }]];
@@ -1575,7 +1722,11 @@ static char RTLCGeometryContext;
     self.accessibilityTraits = UIAccessibilityTraitButton;
     self.accessibilityLabel = RTLCText(@"返回 LiveContainer", @"Return to LiveContainer", @"返回 LiveContainer", @"LiveContainer に戻る", @"LiveContainer로 돌아가기");
     self.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc]
-        initWithName:RTLCText(@"侧键设置", @"Edge Button Settings", @"側鍵設定", @"サイドボタンの設定", @"사이드 버튼 설정") target:self selector:@selector(accessSettings:)]];
+        initWithName:RTLCText(@"侧键设置",
+            @"Edge Button Settings",
+            @"側鍵設定",
+            @"エッジボタン設定",
+            @"엣지 버튼 설정") target:self selector:@selector(accessSettings:)]];
 
     _sharedProfileURL = RTLCSharedProfileURL();
     _sharedAppID = [RTLCSharedAppIdentifier() copy];
