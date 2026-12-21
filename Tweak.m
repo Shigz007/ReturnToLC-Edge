@@ -1130,7 +1130,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         RTLCCompactNoticeButton *button = [[RTLCCompactNoticeButton alloc] initWithFrame:CGRectZero];
         UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
         style.baseForegroundColor = UIColor.systemBlueColor;
-        style.title = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
+        style.title = RTLCText(@"编辑", @"Edit", @"編輯", @"編集", @"편집");
         style.buttonSize = UIButtonConfigurationSizeSmall;
         style.contentInsets = RTLCPillInsets();
         style.titleLineBreakMode = NSLineBreakByTruncatingTail;
