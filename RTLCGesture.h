@@ -8,6 +8,11 @@ static const double RTLCHoldTolerance = 10.0;
 static const double RTLCDragDistance = 1.5;
 static const double RTLCSettingsDuration = 0.80;
 static const double RTLCSettingsTolerance = 5.0;
+static const double RTLCDoubleTapInterval = 0.25;
+// deadline == 0 means no first tap is pending.
+static inline bool RTLCSecondTapBegins(double deadline, double time) {
+    return deadline > 0 && time <= deadline && time >= deadline - RTLCDoubleTapInterval;
+}
 typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCReleaseHold, RTLCReleaseSettings } RTLCReleaseAction;
 typedef struct {
     double x, y, time, anchorX, anchorY, start;

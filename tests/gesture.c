@@ -164,6 +164,12 @@ static void captureGeometry(void) {
     assert(!RTLCCaptureFits(0, 0, 9, 58, NAN, 0, 9, 58));
 }
 int main(void) {
+    const double tapDeadline = 12 + RTLCDoubleTapInterval;
+    assert(!RTLCSecondTapBegins(0, 12.1));
+    assert(!RTLCSecondTapBegins(tapDeadline, 11.99));
+    assert(RTLCSecondTapBegins(tapDeadline, 12.01));
+    assert(RTLCSecondTapBegins(tapDeadline, 12.25));
+    assert(!RTLCSecondTapBegins(tapDeadline, 12.26));
     captureGeometry();
     assert(RTLCStep(-5, 5, 2) == 0 && RTLCStep(9, 5, 2) == 4);
     assert(RTLCStep(1.49, 5, 2) == 1 && RTLCStep(1.50, 5, 2) == 2);

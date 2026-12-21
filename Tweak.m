@@ -47,6 +47,7 @@ static NSString *const RTLCIslandKey = @"ReturnToLC.edge.islandAvoidance";
 static NSString *const RTLCCaptureKey = @"ReturnToLC.edge.experimentalCaptureHiding";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
 
+static NSString *const RTLCSettingsGestureKey = @"ReturnToLC.edge.doubleTapSettings";
 static NSString *const RTLCSizeKey = @"ReturnToLC.edge.sizeIndex";
 static NSString *const RTLCOpacityKey = @"ReturnToLC.edge.opacityIndex";
 static NSString *const RTLCSizePercentKey = @"ReturnToLC.edge.sizePercent";
@@ -73,7 +74,7 @@ static NSURL *RTLCSharedProfileURL(void) {
 static NSArray<NSString *> *RTLCProfileKeys(void) {
     return @[RTLCSideKey, RTLCLegacyHeightKey, RTLCHeightKey, RTLCIdleKey,
         RTLCIslandKey, RTLCCaptureKey, RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey,
-        RTLCActivePercentKey, RTLCIdlePercentKey];
+        RTLCActivePercentKey, RTLCIdlePercentKey, RTLCSettingsGestureKey];
 }
 
 static NSDictionary *RTLCLocalProfile(void) {
@@ -94,6 +95,9 @@ static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSString *key) {
 static const CGFloat edgeGap = 3, hitWidth = 32;
 static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
+}
+static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
+    return doubleTap ? RTLCText(@"双击", @"Double Tap") : RTLCText(@"长按松手", @"Hold and Release");
 }
 static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
 static NSAttributedString *RTLCPercentTitle(NSString *value) {
@@ -203,6 +207,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
+@property(nonatomic) BOOL doubleTapSettings;
+@property(nonatomic, copy) void (^onSettingsGestureChange)(BOOL doubleTap);
 @property(nonatomic, copy) BOOL (^onResetAll)(void);
 @property(nonatomic, copy) BOOL (^onSharingChange)(BOOL globalSwitch, BOOL enabled);
 @property(nonatomic) float activeThumbPercent;
@@ -236,13 +242,13 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 5; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 3) return self.sharingEnabled ? 2 : 1;
-    return section == 0 ? 3 : section == 1 ? 2 : 1;
+    return section == 0 || section == 1 ? 3 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。点右侧百分比可精确输入。活跃值会限制静止滑轨，但不会覆盖你保存的静止值。",
                                      @"Drag to fine-tune or release near a tick to snap. Tap the percentage on the right to enter an exact value. Active opacity limits the idle range without overwriting the saved idle value.");
-    if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
-                                     @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
+    if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。双击模式下，单击会稍等片刻再返回。",
+                                     @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait. With Double Tap selected, a single tap returns after a brief wait.");
     if (section == 3) {
         if (!self.sharingAvailable) return RTLCText(@"此 LiveContainer 环境未提供共享存储。", @"Shared storage is unavailable in this LiveContainer environment.");
         return RTLCText(@"开启时以此 App 的设置和位置为准。关闭后，各 App 恢复独立配置；在当前 App 手动改过的项目会保留。",
@@ -528,10 +534,48 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     ]];
     return cell;
 }
+- (void)updateSettingsGestureButton:(UIButton *)button {
+    if (!button) return;
+    __weak RTLCSettingsController *weakSelf = self;
+    __weak UIButton *weakButton = button;
+    UIAction *(^option)(BOOL) = ^UIAction *(BOOL doubleTap) {
+        UIAction *item = [UIAction actionWithTitle:RTLCSettingsGestureTitle(doubleTap) image:nil identifier:nil
+            handler:^(__kindof UIAction *action) {
+                RTLCSettingsController *panel = weakSelf;
+                if (!panel || panel.doubleTapSettings == doubleTap) return;
+                panel.doubleTapSettings = doubleTap;
+                if (panel.onSettingsGestureChange) panel.onSettingsGestureChange(doubleTap);
+                [panel updateSettingsGestureButton:weakButton];
+            }];
+        item.state = self.doubleTapSettings == doubleTap ? UIMenuElementStateOn : UIMenuElementStateOff;
+        return item;
+    };
+    button.menu = [UIMenu menuWithTitle:@"" children:@[option(NO), option(YES)]];
+    NSString *value = RTLCSettingsGestureTitle(self.doubleTapSettings);
+    UIButtonConfiguration *configuration = button.configuration;
+    configuration.title = value;
+    button.configuration = configuration;
+    button.accessibilityValue = value;
+    [button sizeToFit];
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == 0) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    if (path.section == 1 && path.row == 2) {
+        content.text = RTLCText(@"进入设置方式", @"Open Settings With");
+        UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
+        mode.configuration = [UIButtonConfiguration plainButtonConfiguration];
+        mode.showsMenuAsPrimaryAction = YES;
+        mode.changesSelectionAsPrimaryAction = YES;
+        mode.accessibilityLabel = content.text;
+        [self updateSettingsGestureButton:mode];
+        cell.contentConfiguration = content;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.accessoryView = mode;
+        return cell;
+    }
     if (path.section == 4) {
         content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
         content.textProperties.color = UIColor.clearColor;
@@ -626,6 +670,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         }
         [self syncVisibleSettingSwitch:self.idleRetraction section:1 row:0];
         [self syncVisibleSettingSwitch:self.islandAvoidance section:1 row:1];
+        NSIndexPath *modePath = [NSIndexPath indexPathForRow:2 inSection:1];
+        [self updateSettingsGestureButton:(UIButton *)[self.tableView cellForRowAtIndexPath:modePath].accessoryView];
         [self syncVisibleSettingSwitch:self.captureRequested section:2 row:0];
         [self syncVisibleSettingSwitch:self.sharingEnabled section:3 row:0];
         if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:3 row:1];
@@ -676,6 +722,10 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL legacyHeight;
 @property(nonatomic) BOOL tracking;
 @property(nonatomic) BOOL holdFired;
+@property(nonatomic) BOOL doubleTapSettings, completingSettingsDoubleTap;
+@property(nonatomic) NSTimeInterval waitingTapDeadline;
+- (void)clearPendingTap;
+- (void)updateSettingsAccessibilityHint;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *holdFeedback;
 @property(nonatomic, strong) UIImpactFeedbackGenerator *tapFeedback;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *settingsFeedback;
@@ -713,6 +763,8 @@ static char RTLCGeometryContext;
     _idleRetraction = (RTLCProfileNumber(profile, RTLCIdleKey) ?: @YES).boolValue;
     _islandAvoidance = (RTLCProfileNumber(profile, RTLCIslandKey) ?: @YES).boolValue;
     _captureRequested = [RTLCProfileNumber(profile, RTLCCaptureKey) boolValue];
+    _doubleTapSettings = [RTLCProfileNumber(profile, RTLCSettingsGestureKey) boolValue];
+    [self updateSettingsAccessibilityHint];
     NSNumber *size = RTLCProfileNumber(profile, RTLCSizeKey), *opacity = RTLCProfileNumber(profile, RTLCOpacityKey);
     NSInteger previousSize = size ? RTLCSizePercent(size.doubleValue) : 100;
     NSInteger previousOpacity = opacity ? RTLCOpacityPercent(opacity.doubleValue) : 100;
@@ -741,6 +793,7 @@ static char RTLCGeometryContext;
 - (NSDictionary *)currentProfileSnapshot {
     NSMutableDictionary *profile = [@{RTLCSideKey: @(self.leading),
         RTLCIdleKey: @(self.idleRetraction), RTLCIslandKey: @(self.islandAvoidance), RTLCCaptureKey: @(self.captureRequested),
+        RTLCSettingsGestureKey: @(self.doubleTapSettings),
         RTLCSizePercentKey: @(self.sizePercent), RTLCActivePercentKey: @(self.activePercent), RTLCIdlePercentKey: @(self.idlePercent)} mutableCopy];
     if (!self.usesDefaultDockHeight) profile[self.legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey] = @(self.fraction);
     return profile;
@@ -764,6 +817,7 @@ static char RTLCGeometryContext;
     panel.idleRetraction = self.idleRetraction;
     panel.islandAvoidance = self.islandAvoidance;
     panel.captureRequested = self.captureRequested;
+    panel.doubleTapSettings = self.doubleTapSettings;
     panel.sizePercent = self.sizePercent;
     panel.activePercent = self.activePercent;
     panel.idlePercent = self.idlePercent;
@@ -777,7 +831,6 @@ static char RTLCGeometryContext;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
     self.accessibilityLabel = RTLCText(@"返回 LiveContainer", @"Return to LiveContainer");
-    self.accessibilityHint = RTLCText(@"轻点返回，长按可拖动或打开侧键设置", @"Tap to return; hold to drag or open settings");
     self.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc]
         initWithName:RTLCText(@"侧键设置", @"Edge Button Settings") target:self selector:@selector(accessSettings:)]];
 
@@ -874,6 +927,7 @@ static char RTLCGeometryContext;
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
 }
 - (void)cancelInteraction {
+    [self clearPendingTap];
     self.tracking = NO;
     self.holdFired = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
@@ -1187,6 +1241,10 @@ static char RTLCGeometryContext;
 - (CGRect)accessibilityFrame {
     return UIAccessibilityConvertFrameToScreenCoordinates([self targetAround:self.carrier.center], self);
 }
+- (void)updateSettingsAccessibilityHint {
+    self.accessibilityHint = RTLCText(@"激活后返回；可通过辅助功能操作打开侧键设置。",
+                                      @"Activate to return. Use the accessibility action to open edge button settings.");
+}
 - (BOOL)accessibilityActivate {
     if (self.settingsPanel) return NO;
     [self returnToLC];
@@ -1240,7 +1298,7 @@ static char RTLCGeometryContext;
     if (self.tracking && !self.suspended && [self.touch unlock]) [self fireHoldFeedback];
 }
 - (void)settingsDeadline {
-    if (!self.tracking || self.suspended || !isActiveWindow(self.window) ||
+    if (self.doubleTapSettings || !self.tracking || self.suspended || !isActiveWindow(self.window) ||
         self.settingsPanel || self.opening || self.failureAlert) return;
     RTLCGesture g = self.touch.input;
     BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
@@ -1250,7 +1308,7 @@ static char RTLCGeometryContext;
     if (!self.tracking || self.holdFired || !self.window) return;
     self.holdFired = YES;
     [self.holdFeedback impactOccurred];
-    if (!self.touch.input.settingsMoved) [self.settingsFeedback prepare];
+    if (!self.doubleTapSettings && !self.touch.input.settingsMoved) [self.settingsFeedback prepare];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         [UIView animateWithDuration:0.14 delay:0 options:animationOptions animations:^{
             self.carrier.transform = CGAffineTransformMakeScale(1.18, 1.03);
@@ -1319,17 +1377,30 @@ static char RTLCGeometryContext;
     if (CGRectGetHeight(area) > 0) position[RTLCHeightKey] = @(self.fraction);
     [self persistProfilePatch:position local:YES];
 }
+- (void)clearPendingTap {
+    self.waitingTapDeadline = 0;
+    self.completingSettingsDoubleTap = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishSingleTap) object:nil];
+}
+- (void)finishSingleTap {
+    if (!self.waitingTapDeadline) return;
+    [self clearPendingTap];
+    if (!self.tracking && isActiveWindow(self.window)) [self returnToLC];
+}
 - (void)onTouch:(RTLCEdgeTouch *)touch {
     if (self.suspended || !self.window) return;
     RTLCGesture g = touch.input;
     if (touch.state == UIGestureRecognizerStateBegan) {
+        BOOL second = RTLCSecondTapBegins(self.waitingTapDeadline, g.start);
+        [self clearPendingTap];
+        self.completingSettingsDoubleTap = self.doubleTapSettings && second;
         self.tracking = YES;
         self.holdFired = NO;
         [self.holdFeedback prepare];
         [self.tapFeedback prepare];
         [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:RTLCHoldDuration
                       inModes:@[NSRunLoopCommonModes]];
-        [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:RTLCSettingsDuration
+        if (!self.doubleTapSettings) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:RTLCSettingsDuration
                       inModes:@[NSRunLoopCommonModes]];
         CALayer *shown = self.carrier.layer.presentationLayer;
         if (shown) {
@@ -1365,10 +1436,22 @@ static char RTLCGeometryContext;
         [self dock:v];
     }
     [self settleWithVelocity:v];
-    if (action == RTLCReleaseActivate) [self returnToLC];
-    else if (action == RTLCReleaseSettings) [self openSettings];
+    BOOL second = self.completingSettingsDoubleTap;
+    self.completingSettingsDoubleTap = NO;
+    if (action == RTLCReleaseActivate) {
+        if (!self.doubleTapSettings) [self returnToLC];
+        else if (second) [self openSettings];
+        else {
+            self.waitingTapDeadline = g.time + RTLCDoubleTapInterval;
+            [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:RTLCDoubleTapInterval
+                          inModes:@[NSRunLoopCommonModes]];
+        }
+    } else if (action == RTLCReleaseSettings && !self.doubleTapSettings) {
+        [self openSettings];
+    }
 }
 - (BOOL)openSettings {
+    [self clearPendingTap];
     UIWindow *window = self.window;
     if (self.settingsPanel || self.suspended || self.opening || self.failureAlert ||
         !isActiveWindow(window) || !RTLCIsGuestApp()) return NO;
@@ -1387,6 +1470,13 @@ static char RTLCGeometryContext;
         overlay.settingsPanel = nil;
         overlay.previewIdle = NO;
         [overlay refreshEffectiveProfile];
+    };
+    panel.onSettingsGestureChange = ^(BOOL doubleTap) {
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        if (!overlay || overlay.doubleTapSettings == doubleTap) return;
+        [overlay clearPendingTap];
+        overlay.doubleTapSettings = doubleTap;
+        [overlay persistProfilePatch:@{RTLCSettingsGestureKey: @(doubleTap)} local:YES];
     };
     panel.onSharingChange = ^BOOL(BOOL globalSwitch, BOOL enabled) {
         RTLCEdgeOverlay *overlay = weakOverlay;
@@ -1468,6 +1558,7 @@ static char RTLCGeometryContext;
     return YES;
 }
 - (void)returnToLC {
+    [self clearPendingTap];
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (self.suspended || self.opening || self.failureAlert || self.settingsPanel || now < self.nextOpenTime ||
         !self.window || !RTLCIsGuestApp()) return;
