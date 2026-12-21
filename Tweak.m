@@ -627,8 +627,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
         UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
         UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
-        style.baseForegroundColor = UIColor.systemBlueColor;
-        mode.tintColor = UIColor.systemBlueColor;
+        style.baseForegroundColor = UIColor.secondaryLabelColor;
+        mode.tintColor = UIColor.secondaryLabelColor;
         mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
         style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
         mode.configuration = style;
