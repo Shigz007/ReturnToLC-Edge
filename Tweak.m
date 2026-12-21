@@ -348,10 +348,12 @@ static NSString *RTLCTimingValue(NSInteger value) {
         if (cell.backgroundConfiguration != nil) cell.backgroundConfiguration = nil;
         return;
     }
-    UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
-    background.backgroundColor = UIColor.clearColor;
-    background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
-    cell.backgroundConfiguration = background;
+    if (@available(iOS 16.0, *)) {
+        UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
+        background.backgroundColor = UIColor.clearColor;
+        background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+        cell.backgroundConfiguration = background;
+    }
 }
 - (void)refreshSettingsBackgroundsForSheet:(UISheetPresentationController *)sheet {
     [UIView performWithoutAnimation:^{
