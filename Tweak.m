@@ -349,8 +349,9 @@ static NSString *RTLCTimingValue(NSInteger value) {
         // Use an explicit grouped background in both modes, including on rows coming into view.
         UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
         if (frosted) {
-            background.backgroundColor = UIColor.clearColor;
-            background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
+            // Keep the system grouped shape visible while allowing some backdrop color through.
+            background.backgroundColor = [UIColor.secondarySystemGroupedBackgroundColor colorWithAlphaComponent:0.52];
+            background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
         } else {
             background.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
             background.visualEffect = nil;
