@@ -854,13 +854,22 @@ static NSString *RTLCTimingValue(NSInteger value) {
         if (panel.onTimingChange) panel.onTimingChange(kind, value);
         [panel refreshTimingRows];
     };
-    chooser.preferredContentSize = CGSizeMake(160, 184);
+    UIFont *wheelFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2]
+                         scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightRegular]
+                         compatibleWithTraitCollection:self.traitCollection];
+    NSDictionary *attributes = @{NSFontAttributeName: wheelFont};
+    CGFloat width = 0;
+    for (NSInteger value = RTLCTimingMin(kind); value <= RTLCTimingMax(kind); value += RTLCTimingStep(kind)) {
+        NSString *digits = kind == RTLCTimingIdle ? RTLCTimingCompactDigits(value) : RTLCTimingDigits(value);
+        width = MAX(width, [digits sizeWithAttributes:attributes].width);
+    }
+    chooser.preferredContentSize = CGSizeMake(MAX(88, ceil(width) + 60), 184);
     chooser.modalPresentationStyle = UIModalPresentationPopover;
     UIPopoverPresentationController *popover = chooser.popoverPresentationController;
     popover.delegate = chooser;
     popover.sourceView = chip;
     popover.sourceRect = chip.bounds;
-    popover.permittedArrowDirections = UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
+    popover.permittedArrowDirections = (UIPopoverArrowDirection)0;
     [self presentViewController:chooser animated:YES completion:nil];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
