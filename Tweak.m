@@ -97,8 +97,8 @@ static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
 }
 static const NSInteger RTLCSettingsGestureButtonTag = 205;
-static const CGFloat RTLCFooterHorizontalInset = 36;
-static const CGFloat RTLCFooterTopInset = 6, RTLCFooterBottomInset = 8;
+static const CGFloat RTLCFooterCardTextInset = 16;
+static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap") : RTLCText(@"长按松手", @"Hold and Release");
 }
@@ -235,7 +235,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     self.tableView.estimatedSectionFooterHeight = 0;
     self.title = RTLCText(@"侧键设置", @"Edge Button Settings");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
+        initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
 }
 - (void)closeSettings {
     [self.view endEditing:YES];
@@ -288,11 +288,20 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (UIFont *)footerFont {
     return [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote compatibleWithTraitCollection:self.traitCollection];
 }
+- (UIEdgeInsets)footerTextInsetsForTableView:(UITableView *)tableView {
+    UIEdgeInsets safe = tableView.safeAreaInsets;
+    UIEdgeInsets margins = tableView.layoutMargins;
+    // Follow the inset-grouped list gutter, then align with the text inside the card.
+    return UIEdgeInsetsMake(RTLCFooterTopInset,
+                            MAX(margins.left, safe.left + 20) + RTLCFooterCardTextInset,
+                            RTLCFooterBottomInset,
+                            MAX(margins.right, safe.right + 20) + RTLCFooterCardTextInset);
+}
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
     NSArray<NSString *> *messages = [self footerMessagesForSection:section];
     if (!messages.count) return 0;
-    UIEdgeInsets safe = tableView.safeAreaInsets;
-    CGFloat width = CGRectGetWidth(tableView.bounds) - safe.left - safe.right - 2 * RTLCFooterHorizontalInset;
+    UIEdgeInsets insets = [self footerTextInsetsForTableView:tableView];
+    CGFloat width = CGRectGetWidth(tableView.bounds) - insets.left - insets.right;
     if (width <= 0) return UITableViewAutomaticDimension;
     UIFont *font = [self footerFont];
     CGFloat textHeight = font.lineHeight;
@@ -302,12 +311,15 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
                                         attributes:@{NSFontAttributeName: font} context:nil];
         textHeight = MAX(CGRectGetHeight(size), textHeight);
     }
-    return ceil(textHeight) + RTLCFooterTopInset + RTLCFooterBottomInset;
+    return ceil(textHeight) + insets.top + insets.bottom;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
     NSArray<NSString *> *messages = [self footerMessagesForSection:section];
     if (!messages.count) return nil;
     UITableViewHeaderFooterView *footer = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
+    footer.contentView.insetsLayoutMarginsFromSafeArea = NO;
+    footer.contentView.layoutMargins = [self footerTextInsetsForTableView:tableView];
+    UILayoutGuide *margins = footer.contentView.layoutMarginsGuide;
     NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:messages.count];
     for (NSString *message in messages) {
         UILabel *label = [UILabel new];
@@ -319,12 +331,11 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         label.text = message;
         label.isAccessibilityElement = YES;
         [footer.contentView addSubview:label];
-        UILayoutGuide *safe = footer.contentView.safeAreaLayoutGuide;
         [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:RTLCFooterHorizontalInset],
-            [label.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-RTLCFooterHorizontalInset],
-            [label.topAnchor constraintEqualToAnchor:footer.contentView.topAnchor constant:RTLCFooterTopInset],
-            [label.bottomAnchor constraintLessThanOrEqualToAnchor:footer.contentView.bottomAnchor constant:-RTLCFooterBottomInset]
+            [label.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [label.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+            [label.topAnchor constraintEqualToAnchor:margins.topAnchor],
+            [label.bottomAnchor constraintLessThanOrEqualToAnchor:margins.bottomAnchor]
         ]];
         [labels addObject:label];
     }
