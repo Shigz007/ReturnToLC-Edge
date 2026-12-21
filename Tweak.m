@@ -140,6 +140,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
 @property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
+@property(nonatomic, copy) NSArray<UILabel *> *captureFooterLabels;
 @property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
                                             NSInteger size, NSInteger active, NSInteger idle, BOOL previewIdle);
 @property(nonatomic, copy) void (^onDismiss)(void);
@@ -149,6 +150,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.tableView.sectionFooterHeight = UITableViewAutomaticDimension;
     self.title = RTLCText(@"侧键设置", @"Edge Button Settings");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
@@ -171,20 +173,56 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
     if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
                                      @"Resets appearance and switches without moving the saved button position.");
-    if (self.captureStatus == RTLCCaptureUnavailable)
-        return RTLCText(@"实验渲染层不可用，已恢复正常显示。",
-                        @"The experimental rendering layer is unavailable. Normal rendering is in use.");
-    if (self.captureStatus == RTLCCaptureLayerReady)
-        return RTLCText(@"已启用实验渲染层。请实际截屏或录屏确认；外观异常时可关闭。",
-                        @"The experimental layer is active. Check a screenshot or recording and turn it off if the button looks wrong.");
-    return RTLCText(@"默认关闭。仅尝试从截图和录屏中隐藏侧键。",
-                    @"Off by default. Tries to hide only the edge button in screenshots and recordings.");
+    return nil;
+}
+- (void)refreshCaptureFooter {
+    for (NSUInteger index = 0; index < self.captureFooterLabels.count; ++index) {
+        UILabel *label = self.captureFooterLabels[index];
+        BOOL visible = index == (NSUInteger)self.captureStatus;
+        label.alpha = visible ? 1 : 0;
+        label.accessibilityElementsHidden = !visible;
+    }
+}
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    if (section != 2) return nil;
+    UITableViewHeaderFooterView *footer = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
+    NSArray<NSString *> *messages = @[
+        RTLCText(@"默认关闭。仅尝试从截图和录屏中隐藏侧键。",
+                 @"Off by default. Tries to hide only the edge button in screenshots and recordings."),
+        RTLCText(@"实验渲染层不可用，已恢复正常显示。",
+                 @"The experimental rendering layer is unavailable. Normal rendering is in use."),
+        RTLCText(@"已启用实验渲染层。请实际截屏或录屏确认；外观异常时可关闭。",
+                 @"The experimental layer is active. Check a screenshot or recording and turn it off if the button looks wrong.")
+    ];
+    NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:messages.count];
+    for (NSString *message in messages) {
+        UILabel *label = [UILabel new];
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        label.numberOfLines = 0;
+        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        label.adjustsFontForContentSizeCategory = YES;
+        label.textColor = UIColor.secondaryLabelColor;
+        label.text = message;
+        label.isAccessibilityElement = YES;
+        [footer.contentView addSubview:label];
+        UILayoutGuide *margins = footer.contentView.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [label.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor constant:12],
+            [label.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor constant:-12],
+            [label.topAnchor constraintEqualToAnchor:footer.contentView.topAnchor constant:6],
+            [label.bottomAnchor constraintLessThanOrEqualToAnchor:footer.contentView.bottomAnchor constant:-8]
+        ]];
+        [labels addObject:label];
+    }
+    // Keep the height of the longest status while showing just the current one.
+    self.captureFooterLabels = labels;
+    [self refreshCaptureFooter];
+    return footer;
 }
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status {
     if (self.captureStatus == status) return;
     self.captureStatus = status;
-    if (self.isViewLoaded) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:2]
-                                        withRowAnimation:UITableViewRowAnimationNone];
+    [UIView performWithoutAnimation:^{ [self refreshCaptureFooter]; }];
 }
 - (void)commitSettings {
     if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested,
@@ -395,6 +433,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
         content.textProperties.color = UIColor.systemBlueColor;
         cell.accessibilityTraits |= UIAccessibilityTraitButton;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
         UISwitch *toggle = [UISwitch new];
         toggle.tag = path.section == 2 ? 2 : path.row;
@@ -423,15 +462,24 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [self commitSettings];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
-    [tableView deselectRowAtIndexPath:path animated:YES];
+    [tableView deselectRowAtIndexPath:path animated:NO];
     if (path.section != 3) return;
     self.idleRetraction = self.islandAvoidance = YES;
     self.captureRequested = NO;
     self.sizePercent = self.activePercent = self.idlePercent = 100;
     self.previewIdle = NO;
     [self commitSettings];
-    [tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]
-             withRowAnimation:UITableViewRowAnimationNone];
+    [UIView performWithoutAnimation:^{
+        for (NSInteger row = 0; row < 3; ++row) [self updateAppearanceControls:row synchronizeSlider:YES];
+        for (NSInteger section = 1; section <= 2; ++section) {
+            NSInteger count = section == 1 ? 2 : 1;
+            for (NSInteger row = 0; row < count; ++row) {
+                UITableViewCell *cell = [tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:section]];
+                UISwitch *toggle = (UISwitch *)cell.accessoryView;
+                [toggle setOn:(section == 1) animated:NO];
+            }
+        }
+    }];
 }
 @end
 
