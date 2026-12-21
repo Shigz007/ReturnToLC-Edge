@@ -180,6 +180,12 @@ int main(void) {
     assert(RTLCFinePercent(0, 70, 100, false) == 70);
     closeTo(RTLCFineHitHeight(80), 76);
     closeTo(RTLCFineHitHeight(120), 81.6);
+    int savedIdle = 90;
+    assert(RTLCEffectiveIdle(80, savedIdle) == 80);
+    assert(RTLCEffectiveIdle(100, savedIdle) == 90);
+    assert(RTLCEffectiveIdle(92, 83) == 83);
+    assert(RTLCIdleFraction(70) == 0 && RTLCIdleFraction(100) == 1);
+    assert(fabs(RTLCIdleFraction(80) - 1.0 / 3) < 1e-6);
     landscape();
     tapAndHold();
     settingsEntry();

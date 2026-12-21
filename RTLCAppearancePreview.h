@@ -23,4 +23,6 @@ static inline int RTLCFinePercent(double raw, int lo, int hi, bool snap) {
 static inline double RTLCFineSizeWidth(int percent) { return 9 * percent / 100.0; }
 static inline double RTLCFineSizeHeight(int percent) { return 58 * percent / 100.0; }
 static inline double RTLCFineHitHeight(int percent) { return fmax(76, RTLCFineSizeHeight(percent) + 12); }
+static inline int RTLCEffectiveIdle(int active, int saved) { return active < saved ? active : saved; }
+static inline float RTLCIdleFraction(int percent) { return (float)(fmin(100, fmax(70, percent)) - 70) / 30.0f; }
 #endif

@@ -159,8 +159,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return section == 0 ? 3 : section == 1 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。点右侧百分比可精确输入。静止不透明度不会高于活跃值。",
-                                     @"Drag to fine-tune or release near a tick to snap. Tap the percentage on the right to enter an exact value. Idle opacity cannot exceed active opacity.");
+    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。点右侧百分比可精确输入。活跃值会限制静止滑轨，但不会覆盖你保存的静止值。",
+                                     @"Drag to fine-tune or release near a tick to snap. Tap the percentage on the right to enter an exact value. Active opacity limits the idle range without overwriting the saved idle value.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
     if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
@@ -190,13 +190,30 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return RTLCText(@"静止不透明度", @"Idle Opacity");
 }
 - (NSInteger)appearancePercent:(NSInteger)row {
-    return row == 0 ? self.sizePercent : row == 1 ? self.activePercent : self.idlePercent;
+    return row == 0 ? self.sizePercent : row == 1 ? self.activePercent : RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
+}
+- (void)configureIdleRange:(UISlider *)slider {
+    if (!slider) return;
+    float max = RTLCIdleFraction((int)self.activePercent);
+    if (@available(iOS 26.0, *)) {
+        UISliderTrackConfiguration *track = slider.trackConfiguration;
+        if (track && fabsf(track.maximumEnabledValue - max) > 0.0001f) {
+            track.maximumEnabledValue = max;
+            slider.trackConfiguration = track;
+        }
+    } else {
+        slider.maximumValue = max > 0 ? max : 1;
+    }
+    slider.enabled = max > 0;
 }
 - (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync {
     const NSInteger value = [self appearancePercent:row];
     UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
     UIButton *number = (UIButton *)[self.tableView viewWithTag:200 + row];
-    if (sync && slider && fabs(slider.value - value) > 0.01) [slider setValue:value animated:NO];
+    if (row == 2) [self configureIdleRange:slider];
+    float display = row == 2 ? RTLCIdleFraction((int)value) : value;
+    if (sync && slider && fabsf(slider.value - display) > 0.0001f)
+        [slider setValue:display animated:NO];
     NSString *formatted = RTLCPercent((int)value);
     if (![slider.accessibilityValue isEqualToString:formatted]) slider.accessibilityValue = formatted;
     if (number && ![number.configuration.title isEqualToString:formatted]) {
@@ -207,27 +224,29 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     }
 }
 - (void)setAppearanceRow:(NSInteger)row percent:(double)raw snap:(BOOL)snap {
-    NSInteger lower = row == 0 ? 80 : 70, upper = row == 0 ? 120 : 100;
+    NSInteger lower = row == 0 ? 80 : 70, upper = row == 0 ? 120 : row == 2 ? self.activePercent : 100;
     NSInteger value = RTLCFinePercent(raw, (int)lower, (int)upper, snap);
     self.previewIdle = row == 2;
     NSInteger prior = [self appearancePercent:row], priorIdle = self.idlePercent;
     if (row == 0) self.sizePercent = value;
-    else if (row == 1) {
-        self.activePercent = value;
-        self.idlePercent = MIN(self.idlePercent, value);
-    } else {
-        self.idlePercent = MIN(self.activePercent, value);
-    }
-    [self updateAppearanceControls:row synchronizeSlider:snap || (row == 2 && value > self.activePercent)];
-    if (row == 1 && priorIdle != self.idlePercent) [self updateAppearanceControls:2 synchronizeSlider:YES];
+    else if (row == 1) self.activePercent = value;
+    else self.idlePercent = value;
+    [self updateAppearanceControls:row synchronizeSlider:snap];
+    if (row == 1 && prior != self.activePercent) [self updateAppearanceControls:2 synchronizeSlider:YES];
     if (prior != [self appearancePercent:row] || priorIdle != self.idlePercent || snap) [self commitSettings];
 }
-- (void)dragAppearance:(UISlider *)slider {
-    [self setAppearanceRow:slider.tag - 100 percent:slider.value snap:NO];
+- (void)applySlider:(UISlider *)slider snap:(BOOL)snap {
+    NSInteger row = slider.tag - 100;
+    double raw = row == 2 ? 70.0 + 30.0 * slider.value : slider.value;
+    if (row == 2 && RTLCFinePercent(raw, 70, (int)self.activePercent, snap) == [self appearancePercent:2]) {
+        // Touching an already capped knob must not overwrite the stored preference.
+        if (snap || raw > self.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
+        return;
+    }
+    [self setAppearanceRow:row percent:raw snap:snap];
 }
-- (void)finishAppearance:(UISlider *)slider {
-    [self setAppearanceRow:slider.tag - 100 percent:slider.value snap:YES];
-}
+- (void)dragAppearance:(UISlider *)slider { [self applySlider:slider snap:NO]; }
+- (void)finishAppearance:(UISlider *)slider { [self applySlider:slider snap:YES]; }
 - (void)startAppearance:(UISlider *)slider {
     [self.view endEditing:YES];
     self.previewIdle = slider.tag == 102;
@@ -294,14 +313,15 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
     UISlider *slider = [UISlider new];
     slider.tag = 100 + row;
-    slider.minimumValue = row == 0 ? 80 : 70;
-    slider.maximumValue = row == 0 ? 120 : 100;
+    slider.minimumValue = row == 0 ? 80 : row == 1 ? 70 : 0;
+    slider.maximumValue = row == 0 ? 120 : row == 1 ? 100 : 1;
     if (@available(iOS 26.0, *)) {
         UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0 ? 5 : 4];
         track.allowsTickValuesOnly = NO;
         slider.trackConfiguration = track;
     }
-    slider.value = [self appearancePercent:row];
+    if (row == 2) [self configureIdleRange:slider];
+    slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
     slider.accessibilityLabel = name;
     slider.accessibilityValue = value;
     [slider addTarget:self action:@selector(startAppearance:) forControlEvents:UIControlEventTouchDown];
@@ -452,7 +472,7 @@ static char RTLCGeometryContext;
     _activePercent = [defaults objectForKey:RTLCActivePercentKey] ?
         RTLCFinePercent([defaults doubleForKey:RTLCActivePercentKey], 70, 100, false) : previousOpacity;
     _idlePercent = [defaults objectForKey:RTLCIdlePercentKey] ?
-        RTLCFinePercent([defaults doubleForKey:RTLCIdlePercentKey], 70, (int)_activePercent, false) : _activePercent;
+        RTLCFinePercent([defaults doubleForKey:RTLCIdlePercentKey], 70, 100, false) : _activePercent;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
     _carrier.alpha = _activePercent / 100.0;
@@ -860,7 +880,8 @@ static char RTLCGeometryContext;
 - (void)wake {
     if (self.suspended || !self.window) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rest) object:nil];
-    CGFloat opacity = (self.settingsPanel && self.previewIdle ? self.idlePercent : self.activePercent) / 100.0;
+    NSInteger idle = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
+    CGFloat opacity = (self.settingsPanel && self.previewIdle ? idle : self.activePercent) / 100.0;
     void (^apply)(void) = ^{
         if (!self.tracking && !CGAffineTransformIsIdentity(self.carrier.transform))
             self.carrier.transform = CGAffineTransformIdentity;
@@ -872,7 +893,7 @@ static char RTLCGeometryContext;
         return;
     }
     [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
-    if (!self.tracking && (self.idleRetraction || self.idlePercent < self.activePercent))
+    if (!self.tracking && (self.idleRetraction || idle < self.activePercent))
         [self performSelector:@selector(rest) withObject:nil afterDelay:3];
 }
 - (void)rest {
@@ -882,7 +903,7 @@ static char RTLCGeometryContext;
     CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
     BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], leading) > 0;
     [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
-        self.carrier.alpha = self.idlePercent / 100.0;
+        self.carrier.alpha = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent) / 100.0;
         if (!self.idleRetraction) return;
         self.edgeHighlight.alpha = island ? 0.06 : 0.15;
         // Transform only the visual layer. The center and hit rectangle stay put.
