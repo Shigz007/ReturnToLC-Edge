@@ -435,6 +435,16 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     if (section == RTLCCaptureSection) return RTLCText(@"实验性", @"Experimental", @"實驗性", @"試験的機能", @"실험적 기능");
     return nil;
 }
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSString *title = [self tableView:tableView titleForHeaderInSection:section];
+    if (!title.length) return nil;
+    UITableViewHeaderFooterView *header = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
+    UIListContentConfiguration *style = [UIListContentConfiguration prominentInsetGroupedHeaderConfiguration];
+    style.text = title;
+    style.textProperties.color = UIColor.secondaryLabelColor;
+    header.contentConfiguration = style;
+    return header;
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RTLCSectionCount; }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     // An actual zero asks the table to fall back to the grouped header height.
