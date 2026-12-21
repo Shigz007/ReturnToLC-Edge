@@ -8,6 +8,7 @@
 #import "RTLCCapture.h"
 #import "RTLCAppearancePreview.h"
 #import "RTLCSharedProfile.h"
+#import "RTLCLanguage.h"
 #include <stdlib.h>
 
 // LiveContainer exposes its guest state through these NSUserDefaults methods.
@@ -100,23 +101,25 @@ static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSString *key) {
 }
 
 static const CGFloat edgeGap = 3, hitWidth = 32;
+static id RTLCHostLanguagePreference(void) {
+    NSUserDefaults *host = [NSUserDefaults respondsToSelector:@selector(lcUserDefaults)]
+        ? [NSUserDefaults lcUserDefaults] : nil;
+    return host && host != NSUserDefaults.standardUserDefaults
+        ? [host objectForKey:@"AppleLanguages"] : nil;
+}
+
 static NSString *RTLCText(NSString *zh, NSString *en, NSString *traditional, NSString *ja, NSString *ko) {
-    NSString *tag = [NSLocale.preferredLanguages.firstObject.lowercaseString stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
-    NSArray<NSString *> *parts = [tag componentsSeparatedByString:@"-"];
-    NSString *language = parts.firstObject;
-    if ([language isEqualToString:@"ja"]) return ja;
-    if ([language isEqualToString:@"ko"]) return ko;
-    if ([language isEqualToString:@"zh"] || [language isEqualToString:@"yue"]) {
-        if ([parts containsObject:@"hans"]) return zh;
-        if ([parts containsObject:@"hant"] || [parts containsObject:@"tw"] ||
-            [parts containsObject:@"hk"] || [parts containsObject:@"mo"] ||
-            [language isEqualToString:@"yue"]) return traditional;
-        return zh;
+    switch (RTLCResolveLanguage(RTLCHostLanguagePreference(), NSLocale.preferredLanguages)) {
+        case RTLCLanguageSimplifiedChinese: return zh;
+        case RTLCLanguageTraditionalChinese: return traditional;
+        case RTLCLanguageJapanese: return ja;
+        case RTLCLanguageKorean: return ko;
+        case RTLCLanguageEnglish: return en;
     }
     return en;
 }
-// Temporary read-only diagnostic for the test build. Do not use these values
-// for UI language selection until host and guest language choices are tested.
+
+// Keep the read-only comparison in the test build to verify on-device selection.
 static NSString *RTLCDiagnosticLanguage(id raw, NSString *missing) {
     if ([raw isKindOfClass:NSArray.class]) raw = [raw firstObject];
     if (![raw isKindOfClass:NSString.class]) return missing;
@@ -132,12 +135,9 @@ static NSString *RTLCPreviewLanguageDiagnostic(void) {
             @"未讀到",
             @"未取得",
             @"읽지 못함");
-    NSUserDefaults *host = [NSUserDefaults respondsToSelector:@selector(lcUserDefaults)]
-        ? [NSUserDefaults lcUserDefaults] : nil;
     NSDictionary *guest = [NSUserDefaults respondsToSelector:@selector(guestAppInfo)]
         ? [NSUserDefaults guestAppInfo] : nil;
-    NSString *hostLanguage = host && host != NSUserDefaults.standardUserDefaults
-        ? RTLCDiagnosticLanguage([host objectForKey:@"AppleLanguages"], missing) : missing;
+    NSString *hostLanguage = RTLCDiagnosticLanguage(RTLCHostLanguagePreference(), missing);
     NSString *guestLanguage = RTLCDiagnosticLanguage(guest[@"LCSelectedLanguage"], missing);
     NSString *preferred = RTLCDiagnosticLanguage(NSLocale.preferredLanguages, missing);
     return [NSString stringWithFormat:RTLCText(@"语言对照（仅测试）\nLiveContainer 语言偏好：%@\n容器 App 指定语言：%@\n此进程首选语言：%@",

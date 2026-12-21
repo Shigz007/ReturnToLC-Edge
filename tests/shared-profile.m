@@ -1,4 +1,5 @@
 #import "../RTLCSharedProfile.h"
+#import "../RTLCLanguage.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -11,6 +12,17 @@ static void check(BOOL condition, const char *message) {
 
 int main(void) {
     @autoreleasepool {
+        NSArray<NSString *> *systemChinese = @[@"zh-Hans-CN"];
+        check(RTLCResolveLanguage(@[@"en-CN"], systemChinese) == RTLCLanguageEnglish, "host English overrides process Chinese");
+        check(RTLCResolveLanguage(@[@"ja-CN"], systemChinese) == RTLCLanguageJapanese, "host Japanese overrides process Chinese");
+        check(RTLCResolveLanguage(@[@"zh-Hant-CN"], systemChinese) == RTLCLanguageTraditionalChinese, "explicit Hant wins over region CN");
+        check(RTLCResolveLanguage(@"zh_Hans_HK", @[@"en"]) == RTLCLanguageSimplifiedChinese, "explicit Hans wins over region HK");
+        check(RTLCResolveLanguage(@"zh-TW", @[@"en"]) == RTLCLanguageTraditionalChinese, "Traditional Chinese region fallback");
+        check(RTLCResolveLanguage(@"ko-KR", systemChinese) == RTLCLanguageKorean, "Korean tag");
+        check(RTLCResolveLanguage(@[@"fr-FR", @"zh-Hans"], systemChinese) == RTLCLanguageEnglish, "unsupported host choice falls back to English");
+        check(RTLCResolveLanguage(nil, systemChinese) == RTLCLanguageSimplifiedChinese, "missing host preference follows process");
+        check(RTLCResolveLanguage(@[], @[@"de-DE"]) == RTLCLanguageEnglish, "unsupported process choice falls back to English");
+
         NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                               URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         check([NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:NO
