@@ -97,7 +97,6 @@ static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
 }
 static const NSInteger RTLCSettingsGestureButtonTag = 205;
-static const CGFloat RTLCFooterCardTextInset = 16;
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap") : RTLCText(@"长按松手", @"Hold and Release");
@@ -222,6 +221,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
 @property(nonatomic, copy) NSArray<UILabel *> *captureFooterLabels;
+@property(nonatomic) CGFloat footerAlignmentTableWidth;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *footerLeadingBySection;
 @property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
                                             NSInteger size, NSInteger active, NSInteger idle, BOOL previewIdle);
 @property(nonatomic, copy) void (^onDismiss)(void);
@@ -288,19 +289,65 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (UIFont *)footerFont {
     return [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote compatibleWithTraitCollection:self.traitCollection];
 }
-- (UIEdgeInsets)footerTextInsetsForTableView:(UITableView *)tableView {
+- (UILayoutGuide *)titleGuideInView:(UIView *)view {
+    if ([view isKindOfClass:UIListContentView.class]) {
+        return ((UIListContentView *)view).textLayoutGuide;
+    }
+    for (UIView *child in view.subviews) {
+        UILayoutGuide *guide = [self titleGuideInView:child];
+        if (guide) return guide;
+    }
+    return nil;
+}
+- (UIEdgeInsets)footerTextInsetsForTableView:(UITableView *)tableView section:(NSInteger)section {
     UIEdgeInsets safe = tableView.safeAreaInsets;
-    UIEdgeInsets margins = tableView.layoutMargins;
-    // Follow the inset-grouped list gutter, then align with the text inside the card.
-    return UIEdgeInsetsMake(RTLCFooterTopInset,
-                            MAX(margins.left, safe.left + 20) + RTLCFooterCardTextInset,
-                            RTLCFooterBottomInset,
-                            MAX(margins.right, safe.right + 20) + RTLCFooterCardTextInset);
+    NSNumber *measured = nil;
+    if (fabs(self.footerAlignmentTableWidth - CGRectGetWidth(tableView.bounds)) < 0.5) {
+        measured = self.footerLeadingBySection[@(section)] ?: self.footerLeadingBySection.allValues.firstObject;
+    }
+    // Before the rows have been laid out, use the nominal inset for height measurement only.
+    CGFloat inset = measured ? measured.doubleValue : 36;
+    return UIEdgeInsetsMake(RTLCFooterTopInset, safe.left + inset,
+                            RTLCFooterBottomInset, safe.right + inset);
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UITableView *table = self.tableView;
+    CGFloat width = CGRectGetWidth(table.bounds);
+    if (!self.footerLeadingBySection || fabs(self.footerAlignmentTableWidth - width) >= 0.5) {
+        self.footerAlignmentTableWidth = width;
+        self.footerLeadingBySection = [NSMutableDictionary dictionary];
+    }
+    BOOL rtl = table.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    UIEdgeInsets safe = table.safeAreaInsets;
+    CGFloat safeMinX = CGRectGetMinX(table.bounds) + safe.left;
+    CGFloat safeMaxX = CGRectGetMaxX(table.bounds) - safe.right;
+    for (UITableViewCell *cell in table.visibleCells) {
+        NSIndexPath *path = [table indexPathForCell:cell];
+        if (!path) continue;
+        BOOL standardRow = path.section != 0 && path.section != 4 && !(path.section == 1 && path.row == 2);
+        UILayoutGuide *guide = (standardRow ? [self titleGuideInView:cell.contentView] : nil)
+                               ?: cell.contentView.layoutMarginsGuide;
+        if (!guide.owningView || CGRectIsEmpty(guide.layoutFrame)) continue;
+        CGRect title = [guide.owningView convertRect:guide.layoutFrame toView:table];
+        CGFloat inset = rtl ? safeMaxX - CGRectGetMaxX(title) : CGRectGetMinX(title) - safeMinX;
+        if (inset >= 0 && inset < width / 3) self.footerLeadingBySection[@(path.section)] = @(inset);
+    }
+    for (NSInteger section = 0; section < table.numberOfSections; ++section) {
+        UIView *content = [table footerViewForSection:section].contentView;
+        if (!content || CGRectIsEmpty(content.bounds)) continue;
+        UIEdgeInsets insets = [self footerTextInsetsForTableView:table section:section];
+        // The footer itself can already be inset. Convert from table space to avoid counting its inset twice.
+        CGRect frame = [content convertRect:content.bounds toView:table];
+        insets.left = MAX(0, CGRectGetMinX(table.bounds) + insets.left - CGRectGetMinX(frame));
+        insets.right = MAX(0, CGRectGetMaxX(frame) - (CGRectGetMaxX(table.bounds) - insets.right));
+        if (!UIEdgeInsetsEqualToEdgeInsets(content.layoutMargins, insets)) content.layoutMargins = insets;
+    }
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
     NSArray<NSString *> *messages = [self footerMessagesForSection:section];
     if (!messages.count) return 0;
-    UIEdgeInsets insets = [self footerTextInsetsForTableView:tableView];
+    UIEdgeInsets insets = [self footerTextInsetsForTableView:tableView section:section];
     CGFloat width = CGRectGetWidth(tableView.bounds) - insets.left - insets.right;
     if (width <= 0) return UITableViewAutomaticDimension;
     UIFont *font = [self footerFont];
@@ -318,7 +365,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     if (!messages.count) return nil;
     UITableViewHeaderFooterView *footer = [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:nil];
     footer.contentView.insetsLayoutMarginsFromSafeArea = NO;
-    footer.contentView.layoutMargins = [self footerTextInsetsForTableView:tableView];
+    footer.contentView.layoutMargins = UIEdgeInsetsMake(RTLCFooterTopInset, 0, RTLCFooterBottomInset, 0);
     UILayoutGuide *margins = footer.contentView.layoutMarginsGuide;
     NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:messages.count];
     for (NSString *message in messages) {
