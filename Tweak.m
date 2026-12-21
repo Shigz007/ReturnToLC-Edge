@@ -324,6 +324,13 @@ static NSString *RTLCTimingValue(NSInteger value) {
     if (self.onDismiss) self.onDismiss();
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 5; }
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    // An actual zero asks the table to fall back to the grouped header height.
+    return section == 0 ? CGFLOAT_MIN : UITableViewAutomaticDimension;
+}
+- (CGFloat)tableView:(UITableView *)tableView estimatedHeightForHeaderInSection:(NSInteger)section {
+    return section == 0 ? CGFLOAT_MIN : tableView.estimatedSectionHeaderHeight;
+}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 3) return self.sharingEnabled ? 2 : 1;
     if (section == 1) return self.idleRetraction ? 5 : 4;
