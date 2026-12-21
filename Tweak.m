@@ -410,15 +410,15 @@ static NSString *RTLCTimingValue(NSInteger value) {
     note.textColor = UIColor.secondaryLabelColor;
     note.text = RTLCText(@"改动会同步到全局，也会保留在此 App。", @"Changes update global settings and are kept for this app.", @"修改會同步到全域，也會保留在此 App。", @"変更は共通設定に反映され、このアプリにも保存されます。", @"변경 사항은 전역 설정에 반영되며 이 앱에도 저장됩니다.");
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
+    UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
+    style.baseForegroundColor = UIColor.systemBlueColor;
     style.title = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
     style.titleLineBreakMode = NSLineBreakByWordWrapping;
     button.configuration = style;
     [button addTarget:self action:@selector(acknowledgeGlobalEdit) forControlEvents:UIControlEventPrimaryActionTriggered];
-    [button setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[note, button]];
-    stack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    stack.alignment = UIStackViewAlignmentCenter;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentLeading;
     stack.spacing = 6;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [header.contentView addSubview:stack];
@@ -428,6 +428,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [stack.trailingAnchor constraintEqualToAnchor:m.trailingAnchor],
         [stack.topAnchor constraintEqualToAnchor:m.topAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:m.bottomAnchor],
+        [note.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+        [button.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
         [button.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
     return header;
