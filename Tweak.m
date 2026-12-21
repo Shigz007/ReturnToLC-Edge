@@ -483,22 +483,22 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     return section == RTLCAppearanceSection ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
-    if (section == RTLCAppearanceSection) return RTLCText(@"拖过刻度时会轻震，松手不吸附；点右侧百分比可精确输入。静止上限跟随活跃值，但不会覆盖你原本保存的静止值。",
-            @"Crossing a tick gives a light haptic without snapping on release. Tap the percentage on the right to enter an exact value. Active opacity caps idle opacity without overwriting the saved idle value.",
-            @"拖過刻度時會輕震，放開後不會吸附；點右側百分比可精確輸入。使用中不透明度會限制閒置值的上限，但不會覆蓋已儲存的閒置值。",
-            @"目盛りを通ると軽く振動しますが、指を放しても値は吸着しません。右側のパーセント表示をタップすると数値を入力できます。待機時の不透明度の上限は操作時の値に連動しますが、保存済みの待機時の値は変わりません。",
-            @"눈금을 지나면 가볍게 진동하며 손을 떼도 눈금에 맞춰지지 않습니다. 오른쪽의 백분율을 탭하면 정확한 값을 입력할 수 있습니다. 대기 중 불투명도의 상한은 사용 중 값에 따라 바뀌지만 저장된 대기 값은 그대로 유지됩니다.");
+    if (section == RTLCAppearanceSection) return RTLCText(@"点击右侧百分比可精确输入。静止上限跟随活跃值，但不会覆盖你原本的静止值。",
+            @"Tap a percentage on the right to enter an exact value. The idle limit follows the active value without overwriting your original idle value.",
+            @"點一下右側百分比可精確輸入。靜止上限跟隨活躍值，但不會覆蓋你原本的靜止值。",
+            @"右側のパーセンテージをタップすると数値を直接入力できます。静止時の上限はアクティブ値に従いますが、元の静止値は上書きされません。",
+            @"오른쪽 퍼센트를 탭하면 정확한 값을 입력할 수 있습니다. 대기 상태의 상한은 활성 값에 맞춰지지만, 원래의 대기 값은 덮어쓰지 않습니다.");
     if (section == RTLCGlobalSection) {
         if (!self.sharingAvailable) return RTLCText(@"当前 LiveContainer 环境不支持跨 App 共享设置。",
                 @"This LiveContainer environment doesn’t support sharing settings across apps.",
                 @"目前的 LiveContainer 環境不支援跨 App 共享設定。",
                 @"この LiveContainer 環境ではアプリ間で設定を共有できません。",
                 @"현재 LiveContainer 환경에서는 앱 간 설정 공유가 지원되지 않습니다.");
-        return RTLCText(@"开启时，以此 App 的设置和位置作为全局设置。关闭后，各 App 恢复独立设置；手动改过的项目只保留在当时操作的 App 中。\n\n排除此 App 后，它会使用自己的设置和位置。取消排除后，它会重新使用当前的全局设置和位置。",
-            @"When enabled, global settings start with this app’s settings and position. Turning them off restores each app’s own settings; manual changes are kept only in the app where they were made.\n\nAn excluded app uses its own settings and position. Removing the exclusion restores the current global settings and position.",
-            @"開啟時，以此 App 的設定和位置作為全域設定。關閉後，各 App 恢復個別設定；手動修改的項目只保留在當時操作的 App 中。\n\n排除此 App 後，它會使用自己的設定和位置。取消排除後，它會重新使用目前的全域設定和位置。",
-            @"オンにすると、このアプリの設定と位置が共通設定になります。オフにすると各アプリの個別設定に戻り、手動変更は操作したアプリだけに残ります。\n\n除外したアプリは個別の設定と位置を使います。除外を解除すると、現在の共通設定と位置を再び使います。",
-            @"켜면 이 앱의 설정과 위치가 전역 설정의 기준이 됩니다. 끄면 앱별 설정으로 돌아가며 직접 변경한 항목은 변경한 앱에만 남습니다.\n\n제외한 앱은 자체 설정과 위치를 사용합니다. 제외를 해제하면 현재 전역 설정과 위치를 다시 사용합니다.");
+        return RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置；在任一 App 中修改某项时，仅该项会同时更新到全局设置和该 App 的独立设置。关闭后，各 App 使用各自的独立设置。\n\n排除此 App 后，它会使用自己的设置和位置。取消排除后，它会重新使用当前的全局设置和位置。",
+            @"When enabled, this app's settings and position become the global settings. When you change an item in any app, only that item updates both global settings and that app's per-app settings. When disabled, each app uses its own per-app settings.\n\nAn excluded app uses its own settings and position. Removing the exclusion restores the current global settings and position.",
+            @"開啟後，將目前 App 的設定與位置作為全域設定；在任一 App 中修改某項時，僅該項會同時更新至全域設定與該 App 的獨立設定。關閉後，各 App 使用各自的獨立設定。\n\n排除此 App 後，它會使用自己的設定和位置。取消排除後，它會重新使用目前的全域設定和位置。",
+            @"オンにすると、この App の設定と位置がグローバル設定になります。いずれかの App で項目を変更すると、その項目のみグローバル設定とその App の個別設定の両方に反映されます。オフにすると、各 App はそれぞれの個別設定を使用します。\n\n除外したアプリは個別の設定と位置を使います。除外を解除すると、現在のグローバル設定と位置を再び使います。",
+            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 어느 앱에서든 항목을 변경하면 해당 항목만 전역 설정과 그 앱의 개별 설정에 함께 반영됩니다. 끄면 각 앱이 저마다의 개별 설정을 사용합니다.\n\n제외한 앱은 자체 설정과 위치를 사용합니다. 제외를 해제하면 현재 전역 설정과 위치를 다시 사용합니다.");
     }
     if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别。若当前 App 正在使用全局设置，也会同步重置该类别的共享设置。",
             @"Resets only the selected category. If this app is using global settings, that category’s shared values are reset too.",
@@ -532,13 +532,33 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 }
 - (NSArray<NSString *> *)footerMessagesForSection:(NSInteger)section {
     if (section == RTLCBehaviorSection) {
-        NSString *drag = RTLCText(@"按住侧键，轻震后即可拖动。", @"Hold the edge button until it taps, then drag.", @"按住側鍵，輕震後即可拖動。", @"サイドボタンを長押しし、軽く振動したらドラッグできます。", @"사이드 버튼을 길게 눌러 가볍게 진동하면 드래그할 수 있습니다.");
+        NSString *drag = RTLCText(@"按住侧键，轻震后即可拖动。",
+            @"Hold the edge button until you feel a light tap, then drag.",
+            @"按住側鍵，輕震後即可拖動。",
+            @"エッジボタンを長押しし、軽く振動したらドラッグできます。",
+            @"엣지 버튼을 길게 눌러 가볍게 진동이 울리면 드래그할 수 있습니다.");
         NSArray *landscape = @[
-            RTLCText(@"横屏避让已关闭。侧键在横屏时不会为了避让灵动岛而自动换边。", @"Landscape avoidance is off. The button won’t move to avoid the Dynamic Island.", @"橫向避讓已關閉。側鍵不會為了避開動態島而自動換邊。", @"横向きでの回避はオフです。Dynamic Island を避けるための自動移動は行いません。", @"가로 화면에서 피하기가 꺼져 있습니다. Dynamic Island를 피하기 위해 자동으로 이동하지 않습니다."),
-            RTLCText(@"开启横屏避让后，侧键在横屏时会停靠到灵动岛对侧，回到竖屏后恢复原位。", @"With landscape avoidance on, the button docks opposite the Dynamic Island in landscape and returns in portrait.", @"開啟橫向避讓後，側鍵會停靠到動態島對側，回到直向後恢復原位。", @"横向きでの回避をオンにすると、横向きでは Dynamic Island の反対側に移動し、縦向きで元の位置に戻ります。", @"가로 화면에서 피하기를 켜면 가로 화면에서 Dynamic Island 반대쪽에 배치되고 세로 화면에서 원래 위치로 돌아갑니다.")];
+            RTLCText(@"横屏避让已关闭，横屏时不会自动换边避让灵动岛。",
+            @"Dynamic Island avoidance is off. The button won't automatically switch sides in landscape.",
+            @"橫向避讓已關閉，橫向時不會自動換邊避讓動態島。",
+            @"横画面回避はオフです。横向き時に Dynamic Island を避けて自動で反対側へ移動しません。",
+            @"가로 화면 회피가 꺼져 있습니다. 가로 모드에서 Dynamic Island를 피해 자동으로 반대쪽으로 이동하지 않습니다."),
+            RTLCText(@"开启横屏避让后，横屏时会停靠到灵动岛对侧，切回竖屏恢复原位。",
+            @"With Dynamic Island avoidance on, the button docks on the opposite side in landscape and returns to its original position in portrait.",
+            @"開啟橫向避讓後，橫向時會停靠至動態島對側，切回直向恢復原位。",
+            @"横画面回避がオンの場合、横向き時は Dynamic Island の反対側に配置され、縦向きに戻ると元の位置に戻ります。",
+            @"가로 화면 회피를 켜면 가로 모드에서 Dynamic Island 반대쪽에 배치되며, 세로 모드로 돌아오면 원래 위치로 복귀합니다.")];
         NSArray *idle = @[
-            RTLCText(@"闲置收起已关闭。侧键不会向屏幕边缘缩进，静止不透明度仍会生效。", @"Idle retraction is off. The button won’t tuck into the edge; idle opacity still applies.", @"閒置收起已關閉。側鍵不會縮進螢幕邊緣，靜止不透明度仍會生效。", @"自動収納はオフです。ボタンは収納されませんが、待機時の不透明度は適用されます。", @"대기 시 자동 접기가 꺼져 있습니다. 버튼은 접히지 않지만 대기 중 불투명도는 적용됩니다."),
-            RTLCText(@"开启闲置收起后，侧键会在设定时间后部分收起。「浅」露出最多，「深」露出最少；三档都留一截可见，触摸范围不变。", @"When idle retraction is on, the button tucks in after the selected delay. Shallow shows the most and Deep the least. The touch area stays the same.", @"開啟閒置收起後，側鍵會在設定時間後部分收起。「淺」露出最多，「深」露出最少；觸控範圍不變。", @"自動収納をオンにすると、設定時間後に一部収納されます。「浅い」は最も多く、「深い」は最も少なく表示し、タッチ範囲は変わりません。", @"대기 시 자동 접기를 켜면 설정한 시간 뒤 일부 접힙니다. 얕게는 가장 많이, 깊게는 가장 적게 보이며 터치 영역은 그대로입니다.")];
+            RTLCText(@"闲置收起已关闭，侧键会保持完整显示。",
+            @"Idle retraction is off. The button stays fully visible.",
+            @"閒置收起已關閉，側鍵會保持完整顯示。",
+            @"待機時の収納はオフです。エッジボタンは常に全体が表示されます。",
+            @"대기 시 접기가 꺼져 있습니다. 엣지 버튼이 항상 전체 모습으로 표시됩니다."),
+            RTLCText(@"开启闲置收起后，侧键会在设定时间后按所选深度收起，触摸范围不变。",
+            @"With idle retraction on, the button retracts to the selected depth after the set delay while keeping the same touch area.",
+            @"開啟閒置收起後，側鍵會在設定時間後依所選深度收起，觸控範圍不變。",
+            @"待機時の収納がオンの場合、設定時間が経過すると選んだ深さで収納されます（タッチ範囲は変わりません）。",
+            @"대기 시 접기를 켜면 설정된 시간이 지난 뒤 선택한 깊이만큼 접히며, 터치 영역은 그대로 유지됩니다.")];
         NSMutableArray *messages = [NSMutableArray arrayWithCapacity:4];
         for (NSString *rotation in landscape) for (NSString *retraction in idle)
             [messages addObject:[NSString stringWithFormat:@"%@ %@\n\n%@", drag, rotation, retraction]];
@@ -1097,7 +1117,11 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == RTLCNoticeSection) {
-        content.text = RTLCText(@"改动会同步到全局，也会保留在此 App。", @"Changes update global settings and are kept for this app.", @"修改會同步到全域，也會保留在此 App。", @"変更は共通設定に反映され、このアプリにも保存されます。", @"변경 사항은 전역 설정에 반영되며 이 앱에도 저장됩니다.");
+        content.text = RTLCText(@"当前使用全局设置，改动的项目会更新到当前 App 的独立设置并同步到全局。",
+            @"Global settings are active. Only the items you change will update this app's per-app settings and sync globally.",
+            @"目前使用全域設定，變動的項目會更新至目前 App 的獨立設定並同步至全域。",
+            @"グローバル設定が有効です。変更した項目のみこの App の個別設定に反映され、グローバルにも同期されます。",
+            @"전역 설정을 사용 중입니다. 변경한 항목만 이 앱의 개별 설정에 반영되고 전역 설정에도 동기화됩니다.");
         content.textProperties.color = UIColor.secondaryLabelColor;
         content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
         content.textProperties.numberOfLines = 0;
