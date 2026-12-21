@@ -164,6 +164,14 @@ static void captureGeometry(void) {
     assert(!RTLCCaptureFits(0, 0, 9, 58, NAN, 0, 9, 58));
 }
 int main(void) {
+    RTLCSliderTickFeedback ticks = {88, 0};
+    assert(RTLCSliderTickCrossed(&ticks, 89.7) == 0);
+    assert(RTLCSliderTickCrossed(&ticks, 90.1) == 90);
+    assert(RTLCSliderTickCrossed(&ticks, 89.8) == 0);
+    assert(RTLCSliderTickCrossed(&ticks, 90.2) == 0);
+    assert(RTLCSliderTickCrossed(&ticks, 94) == 0);
+    assert(RTLCSliderTickCrossed(&ticks, 89) == 90);
+    assert(RTLCSliderTickCrossed(&ticks, 72) == 80);
     const double tapDeadline = 12 + RTLCDoubleTapInterval;
     assert(!RTLCSecondTapBegins(0, 12.1));
     assert(!RTLCSecondTapBegins(tapDeadline, 11.99));
@@ -179,11 +187,10 @@ int main(void) {
     closeTo(RTLCSizeHeight(2), 58);
     closeTo(RTLCSizeHitHeight(0), 76);
     closeTo(RTLCSizeHitHeight(4), 81.6);
-    assert(RTLCFinePercent(88.8, 70, 100, true) == 90);
-    assert(RTLCFinePercent(88.8, 70, 100, false) == 89);
-    assert(RTLCFinePercent(83, 70, 100, true) == 83);
-    assert(RTLCFinePercent(96, 70, 84, true) == 84);
-    assert(RTLCFinePercent(0, 70, 100, false) == 70);
+    assert(RTLCFinePercent(88.8, 70, 100) == 89);
+    assert(RTLCFinePercent(83, 70, 100) == 83);
+    assert(RTLCFinePercent(96, 70, 84) == 84);
+    assert(RTLCFinePercent(0, 70, 100) == 70);
     closeTo(RTLCFineHitHeight(80), 76);
     closeTo(RTLCFineHitHeight(120), 81.6);
     int savedIdle = 90;
@@ -191,14 +198,14 @@ int main(void) {
     assert(RTLCEffectiveIdle(100, savedIdle) == 90);
     assert(RTLCEffectiveIdle(92, 83) == 83);
     assert(RTLCIdleFraction(30) == 0 && RTLCIdleFraction(100) == 1);
-    assert(RTLCFinePercent(55, RTLCFineSizeMin, RTLCFineSizeMax, false) == 60);
-    assert(RTLCFinePercent(179, RTLCFineSizeMin, RTLCFineSizeMax, false) == 150);
-    assert(RTLCFinePercent(9, RTLCFineOpacityMin, RTLCFineOpacityMax, false) == 30);
-    assert(RTLCFinePercent(80, RTLCFineOpacityMin, 30, false) == 30);
+    assert(RTLCFinePercent(55, RTLCFineSizeMin, RTLCFineSizeMax) == 60);
+    assert(RTLCFinePercent(179, RTLCFineSizeMin, RTLCFineSizeMax) == 140);
+    assert(RTLCFinePercent(9, RTLCFineOpacityMin, RTLCFineOpacityMax) == 30);
+    assert(RTLCFinePercent(80, RTLCFineOpacityMin, 30) == 30);
     assert(RTLCEffectiveIdle(30, 100) == 30 && RTLCEffectiveIdle(100, 45) == 45);
-    assert(RTLCFineHitHeight(60) == 76 && RTLCFineHitHeight(150) == 99);
+    assert(RTLCFineHitHeight(60) == 76 && fabs(RTLCFineHitHeight(RTLCFineSizeMax) - 93.2) < 1e-6);
     for (int p = 30; p <= 100; p++) {
-        assert(RTLCFinePercent(RTLCIdlePercentFromFraction(RTLCIdleFraction(p)), 30, 100, false) == p);
+        assert(RTLCFinePercent(RTLCIdlePercentFromFraction(RTLCIdleFraction(p)), 30, 100) == p);
     }
     assert(fabs(RTLCIdleFraction(80) - 50.0 / 70) < 1e-6);
     assert(RTLCIdleFraction(80.1) > RTLCIdleFraction(80));

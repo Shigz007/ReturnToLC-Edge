@@ -181,6 +181,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 // A reset takes priority over any finger already on a settings slider.
 @interface RTLCSettingsSlider : UISlider
 @property(nonatomic) BOOL ignoresTrackingUntilNewTouch;
+@property(nonatomic) RTLCSliderTickFeedback tickFeedback;
 @end
 
 @implementation RTLCSettingsSlider
@@ -206,6 +207,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
+@property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
 @property(nonatomic) BOOL doubleTapSettings;
 @property(nonatomic, copy) void (^onSettingsGestureChange)(BOOL doubleTap);
@@ -245,8 +247,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return section == 0 || section == 1 ? 3 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。点右侧百分比可精确输入。活跃值会限制静止滑轨，但不会覆盖你保存的静止值。",
-                                     @"Drag to fine-tune or release near a tick to snap. Tap the percentage on the right to enter an exact value. Active opacity limits the idle range without overwriting the saved idle value.");
+    if (section == 0) return RTLCText(@"拖过刻度时会轻震，松手不会吸附。点右侧百分比可精确输入。活跃值会限制静止滑轨，但不会覆盖你保存的静止值。",
+                                     @"Drag freely. Crossing a tick gives a light haptic without snapping. Tap the percentage on the right to enter an exact value. Active opacity limits the idle range without overwriting the saved idle value.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。双击模式下，单击会稍等片刻再返回。",
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait. With Double Tap selected, a single tap returns after a brief wait.");
     if (section == 3) {
@@ -350,27 +352,27 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         number.accessibilityValue = formatted;
     }
 }
-- (void)setAppearanceRow:(NSInteger)row percent:(double)raw snap:(BOOL)snap {
+- (void)setAppearanceRow:(NSInteger)row percent:(double)raw settle:(BOOL)settle {
     NSInteger lower = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin, upper = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
-    NSInteger value = RTLCFinePercent(raw, (int)lower, (int)upper, snap);
+    NSInteger value = RTLCFinePercent(raw, (int)lower, (int)upper);
     self.previewIdle = row == 2;
     NSInteger prior = [self appearancePercent:row], priorIdle = self.idlePercent;
     if (row == 0) self.sizePercent = value;
     else if (row == 1) self.activePercent = value;
     else self.idlePercent = value;
-    [self updateAppearanceControls:row synchronizeSlider:snap];
+    [self updateAppearanceControls:row synchronizeSlider:settle];
     if (row == 1 && prior != self.activePercent) [self updateAppearanceControls:2 synchronizeSlider:!self.followingActiveSlider];
-    if (prior != [self appearancePercent:row] || priorIdle != self.idlePercent || snap) [self commitSettings];
+    if (prior != [self appearancePercent:row] || priorIdle != self.idlePercent || settle) [self commitSettings];
 }
-- (void)applySlider:(UISlider *)slider snap:(BOOL)snap {
+- (void)applySlider:(UISlider *)slider settle:(BOOL)settle {
     NSInteger row = slider.tag - 100;
     double raw = row == 2 ? RTLCIdlePercentFromFraction(slider.value) : slider.value;
-    if (row == 2 && RTLCFinePercent(raw, RTLCFineOpacityMin, (int)self.activePercent, snap) == [self appearancePercent:2]) {
+    if (row == 2 && RTLCFinePercent(raw, RTLCFineOpacityMin, (int)self.activePercent) == [self appearancePercent:2]) {
         // Touching an already capped knob must not overwrite the stored preference.
-        if (snap || raw > self.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
+        if (settle || raw > self.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
         return;
     }
-    [self setAppearanceRow:row percent:raw snap:snap];
+    [self setAppearanceRow:row percent:raw settle:settle];
 }
 - (void)previewLinkedIdleThumb:(float)activePercent {
     self.activeThumbPercent = activePercent;
@@ -393,13 +395,27 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 }
 - (void)dragAppearance:(RTLCSettingsSlider *)slider {
     if (slider.ignoresTrackingUntilNewTouch) return;
+    if (@available(iOS 26.0, *)) {
+        if (slider.isTracking) {
+            double raw = slider.tag == 102 ? RTLCIdlePercentFromFraction(slider.value) : slider.value;
+            double limit = slider.tag == 102 ? self.activePercent : RTLCFineOpacityMax;
+            if (slider.tag == 102) raw = fmin(raw, limit);
+            RTLCSliderTickFeedback tick = slider.tickFeedback;
+            BOOL crossed = RTLCSliderTickCrossed(&tick, raw);
+            slider.tickFeedback = tick;
+            if (crossed) {
+                [self.sliderFeedback selectionChanged];
+                [self.sliderFeedback prepare];
+            }
+        }
+    }
     if (slider.tag == 101 && self.followingActiveSlider) [self previewLinkedIdleThumb:slider.value];
-    [self applySlider:slider snap:NO];
+    [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
     if (slider.ignoresTrackingUntilNewTouch) return;
     if (slider.tag == 101) self.followingActiveSlider = NO;
-    [self applySlider:slider snap:YES];
+    [self applySlider:slider settle:YES];
     if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
 }
 - (void)cancelAppearance:(UISlider *)slider {
@@ -407,8 +423,14 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     self.followingActiveSlider = NO;
     [self updateAppearanceControls:2 synchronizeSlider:YES];
 }
-- (void)startAppearance:(UISlider *)slider {
+- (void)startAppearance:(RTLCSettingsSlider *)slider {
     [self.view endEditing:YES];
+    if (@available(iOS 26.0, *)) {
+        double raw = slider.tag == 102 ? fmin(self.activePercent, RTLCIdlePercentFromFraction(slider.value)) : slider.value;
+        slider.tickFeedback = (RTLCSliderTickFeedback){raw, 0};
+        if (!self.sliderFeedback) self.sliderFeedback = [UISelectionFeedbackGenerator new];
+        [self.sliderFeedback prepare];
+    }
     self.followingActiveSlider = slider.tag == 101;
     self.previewIdle = slider.tag == 102;
     [self commitSettings];
@@ -435,7 +457,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         NSInteger value = 0;
         if (![scanner scanInteger:&value] || !scanner.isAtEnd) return;
         RTLCSettingsController *panel = weakSelf;
-        [panel setAppearanceRow:row percent:value snap:NO];
+        [panel setAppearanceRow:row percent:value settle:NO];
         [panel updateAppearanceControls:row synchronizeSlider:YES];
         [panel commitSettings];
     }]];
@@ -554,9 +576,21 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     NSString *value = RTLCSettingsGestureTitle(self.doubleTapSettings);
     UIButtonConfiguration *configuration = button.configuration;
     configuration.title = value;
+    configuration.titleLineBreakMode = NSLineBreakByTruncatingTail;
     button.configuration = configuration;
     button.accessibilityValue = value;
-    [button sizeToFit];
+
+    // UITableView sizes accessory views from their frame, not the next menu title.
+    // Reserve both localized labels plus the system popup indicator.
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
+    NSDictionary *attributes = @{NSFontAttributeName: font};
+    CGFloat holdWidth = [RTLCSettingsGestureTitle(NO) sizeWithAttributes:attributes].width;
+    CGFloat doubleWidth = [RTLCSettingsGestureTitle(YES) sizeWithAttributes:attributes].width;
+    CGFloat width = ceil(MAX(holdWidth, doubleWidth)) + 52;
+    CGFloat available = CGRectGetWidth(self.tableView.bounds) * 0.55;
+    if (available > 0) width = MIN(width, available);
+    button.frame = CGRectMake(0, 0, width, MAX(44, ceil(font.lineHeight) + 12));
+    [button setNeedsLayout];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -768,9 +802,9 @@ static char RTLCGeometryContext;
     NSNumber *size = RTLCProfileNumber(profile, RTLCSizeKey), *opacity = RTLCProfileNumber(profile, RTLCOpacityKey);
     NSInteger previousSize = size ? RTLCSizePercent(size.doubleValue) : 100;
     NSInteger previousOpacity = opacity ? RTLCOpacityPercent(opacity.doubleValue) : 100;
-    _sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCSizePercentKey) ?: @(previousSize)).doubleValue, RTLCFineSizeMin, RTLCFineSizeMax, false);
-    _activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCActivePercentKey) ?: @(previousOpacity)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax, false);
-    _idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCIdlePercentKey) ?: @(_activePercent)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax, false);
+    _sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCSizePercentKey) ?: @(previousSize)).doubleValue, RTLCFineSizeMin, RTLCFineSizeMax);
+    _activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCActivePercentKey) ?: @(previousOpacity)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax);
+    _idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCIdlePercentKey) ?: @(_activePercent)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax);
     return state;
 }
 - (NSDictionary *)refreshEffectiveProfile {
