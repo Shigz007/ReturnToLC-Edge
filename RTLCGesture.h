@@ -10,12 +10,15 @@ static const double RTLCSettingsDuration = 0.80;
 static const double RTLCSettingsTolerance = 5.0;
 static const double RTLCDoubleTapInterval = 0.25;
 // deadline == 0 means no first tap is pending.
+static inline bool RTLCSecondTapBeginsWithInterval(double deadline, double time, double interval) {
+    return deadline > 0 && time <= deadline && time >= deadline - interval;
+}
 static inline bool RTLCSecondTapBegins(double deadline, double time) {
-    return deadline > 0 && time <= deadline && time >= deadline - RTLCDoubleTapInterval;
+    return RTLCSecondTapBeginsWithInterval(deadline, time, RTLCDoubleTapInterval);
 }
 typedef enum { RTLCReleaseCancel, RTLCReleaseActivate, RTLCReleaseDock, RTLCReleaseHold, RTLCReleaseSettings } RTLCReleaseAction;
 typedef struct {
-    double x, y, time, anchorX, anchorY, start;
+    double x, y, time, anchorX, anchorY, start, settingsDuration;
     double vx, vy, originX, originY;
     bool cancelled, unlocked, dragged, settingsMoved, settingsArmed;
 } RTLCGesture;
@@ -25,6 +28,7 @@ static inline RTLCGesture RTLCBegin(double x, double y, double t) {
     g.x = g.anchorX = g.originX = x;
     g.y = g.anchorY = g.originY = y;
     g.time = g.start = t;
+    g.settingsDuration = RTLCSettingsDuration;
     return g;
 }
 
@@ -65,7 +69,7 @@ static inline void RTLCSample(RTLCGesture *g, double x, double y, double t) {
 
 static inline bool RTLCArmSettings(RTLCGesture *g, double t, bool inside) {
     if (g->cancelled || !g->unlocked || g->dragged || g->settingsMoved ||
-        g->settingsArmed || !inside || t < g->start + RTLCSettingsDuration) return false;
+        g->settingsArmed || !inside || t < g->start + g->settingsDuration) return false;
     g->settingsArmed = true;
     return true;
 }
@@ -74,7 +78,7 @@ static inline RTLCReleaseAction RTLCRelease(const RTLCGesture *g, bool ended, bo
     if (!ended || g->cancelled) return RTLCReleaseCancel;
     if (g->dragged) return RTLCReleaseDock;
     if (g->unlocked) {
-        if (g->settingsArmed && inside && !g->settingsMoved && g->time >= g->start + RTLCSettingsDuration)
+        if (g->settingsArmed && inside && !g->settingsMoved && g->time >= g->start + g->settingsDuration)
             return RTLCReleaseSettings;
         return RTLCReleaseHold;
     }

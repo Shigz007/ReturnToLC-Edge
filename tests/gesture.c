@@ -178,6 +178,15 @@ int main(void) {
     assert(RTLCSecondTapBegins(tapDeadline, 12.01));
     assert(RTLCSecondTapBegins(tapDeadline, 12.25));
     assert(!RTLCSecondTapBegins(tapDeadline, 12.26));
+    assert(RTLCSecondTapBeginsWithInterval(12.45, 12.40, 0.45));
+    assert(!RTLCSecondTapBeginsWithInterval(12.15, 12.20, 0.15));
+    RTLCGesture custom = RTLCBegin(5, 5, 1.0);
+    custom.settingsDuration = 1.25;
+    assert(RTLCUnlock(&custom, 1.35));
+    assert(!RTLCArmSettings(&custom, 2.24, true));
+    assert(RTLCArmSettings(&custom, 2.25, true));
+    RTLCSample(&custom, 5, 5, 2.25);
+    assert(RTLCRelease(&custom, true, true) == RTLCReleaseSettings);
     captureGeometry();
     assert(RTLCStep(-5, 5, 2) == 0 && RTLCStep(9, 5, 2) == 4);
     assert(RTLCStep(1.49, 5, 2) == 1 && RTLCStep(1.50, 5, 2) == 2);
