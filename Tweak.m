@@ -147,6 +147,7 @@ static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap", @"點兩下", @"ダブルタップ", @"두 번 탭") : RTLCText(@"长按松手", @"Hold and Release", @"長按後放開", @"長押しして放す", @"길게 누른 뒤 떼기");
 }
+static NSDirectionalEdgeInsets RTLCPillInsets(void) { return NSDirectionalEdgeInsetsMake(6, 12, 6, 12); }
 static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
 static NSAttributedString *RTLCPercentTitle(NSString *value) {
     UIFont *font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
@@ -875,15 +876,19 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
                                                               weight:UIImageSymbolWeightSemibold]];
     config.imagePlacement = NSDirectionalRectEdgeTrailing;
     config.imagePadding = 5;
-    config.contentInsets = NSDirectionalEdgeInsetsMake(5, 8, 5, 8);
+    config.contentInsets = RTLCPillInsets();
     UIButton *number = [UIButton buttonWithConfiguration:config primaryAction:nil];
     number.tag = 200 + row;
     number.accessibilityLabel = [NSString stringWithFormat:RTLCText(@"编辑%@百分比", @"Edit %@ percentage", @"編輯%@百分比", @"「%@」のパーセント値を編集", @"‘%@’ 백분율 편집"), name];
     number.accessibilityValue = value;
     [number addTarget:self action:@selector(enterAppearance:) forControlEvents:UIControlEventTouchUpInside];
     [number setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    // Leave room for widest value (three tabular digits plus %), insets and pencil.
-    [[number.widthAnchor constraintEqualToConstant:94] setActive:YES];
+    // Size all three chips for the widest formatted value, including the system's padding.
+    UIButtonConfiguration *widest = [config copy];
+    widest.attributedTitle = RTLCPercentTitle(RTLCPercent(RTLCFineSizeMax));
+    UIButton *sizing = [UIButton buttonWithConfiguration:widest primaryAction:nil];
+    CGFloat width = MAX(94, ceil(sizing.intrinsicContentSize.width));
+    [[number.widthAnchor constraintEqualToConstant:width] setActive:YES];
     [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
 
     RTLCSettingsSlider *slider = [self makeAppearanceSlider:row];
@@ -964,7 +969,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     style.baseForegroundColor = UIColor.labelColor;
     style.baseBackgroundColor = UIColor.tertiaryLabelColor;
-    style.contentInsets = NSDirectionalEdgeInsetsMake(6, 13, 6, 13);
+    style.contentInsets = RTLCPillInsets();
     style.attributedTitle = [[NSAttributedString alloc] initWithString:RTLCTimingDigits(value)
                                                           attributes:@{NSFontAttributeName: font}];
     chip.configuration = style;
@@ -1072,16 +1077,16 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         style.baseForegroundColor = UIColor.systemBlueColor;
         style.title = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
         style.buttonSize = UIButtonConfigurationSizeSmall;
-        style.contentInsets = NSDirectionalEdgeInsetsMake(0, 9, 0, 9);
+        style.contentInsets = RTLCPillInsets();
         style.titleLineBreakMode = NSLineBreakByTruncatingTail;
         button.configuration = style;
         button.accessibilityLabel = style.title;
         [button addTarget:self action:@selector(acknowledgeGlobalEdit) forControlEvents:UIControlEventPrimaryActionTriggered];
         UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        CGFloat desiredWidth = ceil([style.title sizeWithAttributes:@{NSFontAttributeName:font}].width) + 28;
+        CGFloat desiredWidth = MAX(ceil(button.intrinsicContentSize.width), ceil([style.title sizeWithAttributes:@{NSFontAttributeName:font}].width) + 24);
         CGFloat available = CGRectGetWidth(tableView.bounds) - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right;
         CGFloat width = MIN(desiredWidth, MAX(86, floor(available * 0.48)));
-        CGFloat visualHeight = MAX(32, ceil(font.lineHeight) + 4);
+        CGFloat visualHeight = MAX(32, ceil(font.lineHeight) + 12);
         CGFloat touchHeight = MAX(44, visualHeight);
         UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, touchHeight)];
         button.frame = CGRectMake(0, (touchHeight - visualHeight) / 2, width, visualHeight);
