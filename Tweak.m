@@ -1086,7 +1086,6 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, touchHeight)];
         button.frame = CGRectMake(0, (touchHeight - visualHeight) / 2, width, visualHeight);
         [accessory addSubview:button];
-        button.accessibilityFrameInContainerSpace = accessory.bounds;
         cell.accessoryView = accessory;
         return cell;
     }
