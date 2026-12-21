@@ -350,7 +350,13 @@ static NSString *RTLCTimingValue(NSInteger value) {
         UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
         if (frosted) {
             // Keep the system grouped shape visible while allowing some backdrop color through.
-            background.backgroundColor = [UIColor.secondarySystemGroupedBackgroundColor colorWithAlphaComponent:0.52];
+            background.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+                UIColor *base = [UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:traits];
+                CGFloat red, green, blue, alpha;
+                if ([base getRed:&red green:&green blue:&blue alpha:&alpha])
+                    return [UIColor colorWithRed:red * 0.90 green:green * 0.90 blue:blue * 0.90 alpha:0.42];
+                return [base colorWithAlphaComponent:0.42];
+            }];
             background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
         } else {
             background.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
