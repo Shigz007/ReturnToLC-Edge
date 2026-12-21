@@ -340,7 +340,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
 }
-- (void)applyAppearanceBackground:(UITableViewCell *)cell sheet:(UISheetPresentationController *)sheet {
+- (void)applySettingsBackground:(UITableViewCell *)cell sheet:(UISheetPresentationController *)sheet {
     BOOL frosted = [sheet.selectedDetentIdentifier isEqualToString:UISheetPresentationControllerDetentIdentifierMedium] &&
                    !UIAccessibilityIsReduceTransparencyEnabled();
     if (!frosted) {
@@ -353,24 +353,21 @@ static NSString *RTLCTimingValue(NSInteger value) {
     background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial];
     cell.backgroundConfiguration = background;
 }
-- (void)refreshAppearanceBackgroundsForSheet:(UISheetPresentationController *)sheet {
+- (void)refreshSettingsBackgroundsForSheet:(UISheetPresentationController *)sheet {
     [UIView performWithoutAnimation:^{
-        for (UITableViewCell *cell in self.tableView.visibleCells) {
-            NSIndexPath *path = [self.tableView indexPathForCell:cell];
-            if (path && path.section == 0) [self applyAppearanceBackground:cell sheet:sheet];
-        }
+        for (UITableViewCell *cell in self.tableView.visibleCells)
+            [self applySettingsBackground:cell sheet:sheet];
     }];
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    [self refreshAppearanceBackgroundsForSheet:self.navigationController.sheetPresentationController];
+    [self refreshSettingsBackgroundsForSheet:self.navigationController.sheetPresentationController];
 }
 - (void)sheetPresentationControllerDidChangeSelectedDetentIdentifier:(UISheetPresentationController *)sheet {
-    [self refreshAppearanceBackgroundsForSheet:sheet];
+    [self refreshSettingsBackgroundsForSheet:sheet];
 }
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section == 0)
-        [self applyAppearanceBackground:cell sheet:self.navigationController.sheetPresentationController];
+    [self applySettingsBackground:cell sheet:self.navigationController.sheetPresentationController];
 }
 - (void)closeSettings {
     [self.view endEditing:YES];
