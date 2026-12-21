@@ -439,9 +439,6 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     return section == RTLCAppearanceSection ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
-    if (section == RTLCNoticeSection) return self.noticeVisible
-        ? RTLCText(@"改动会同步到全局，也会保留在此 App。", @"Changes update global settings and are kept for this app.", @"修改會同步到全域，也會保留在此 App。", @"変更は共通設定に反映され、このアプリにも保存されます。", @"변경 사항은 전역 설정에 반영되며 이 앱에도 저장됩니다.")
-        : nil;
     if (section == RTLCAppearanceSection) return RTLCText(@"拖过刻度时会轻震，松手不吸附；点右侧百分比可精确输入。静止上限跟随活跃值，但不会覆盖你原本保存的静止值。",
             @"Crossing a tick gives a light haptic without snapping on release. Tap the percentage on the right to enter an exact value. Active opacity caps idle opacity without overwriting the saved idle value.",
             @"拖過刻度時會輕震，放開後不會吸附；點右側百分比可精確輸入。使用中不透明度會限制閒置值的上限，但不會覆蓋已儲存的閒置值。",
@@ -974,16 +971,11 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self configureTimingCell:[self.tableView cellForRowAtIndexPath:path] kind:self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold];
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section == RTLCNoticeSection) return self.noticeVisible ? path : nil;
     BOOL timing = (path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1);
     return timing ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.section == RTLCNoticeSection) {
-        [self acknowledgeGlobalEdit];
-        return;
-    }
     UITableViewCell *cell = [tableView cellForRowAtIndexPath:path];
     UIStackView *accessory = [cell.accessoryView isKindOfClass:UIStackView.class] ? (UIStackView *)cell.accessoryView : nil;
     [self openTimingPicker:(UIButton *)accessory.arrangedSubviews.firstObject];
@@ -1057,10 +1049,25 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == RTLCNoticeSection) {
-        content.text = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
-        content.textProperties.color = UIColor.systemBlueColor;
+        content.text = RTLCText(@"改动会同步到全局，也会保留在此 App。", @"Changes update global settings and are kept for this app.", @"修改會同步到全域，也會保留在此 App。", @"変更は共通設定に反映され、このアプリにも保存されます。", @"변경 사항은 전역 설정에 반영되며 이 앱에도 저장됩니다.");
+        content.textProperties.color = UIColor.secondaryLabelColor;
+        content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        content.textProperties.numberOfLines = 0;
         cell.contentConfiguration = content;
-        cell.accessibilityTraits |= UIAccessibilityTraitButton;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
+        style.baseForegroundColor = UIColor.systemBlueColor;
+        style.title = RTLCText(@"确认编辑", @"Confirm Editing", @"確認編輯", @"編集を確認", @"편집 확인");
+        style.titleLineBreakMode = NSLineBreakByTruncatingTail;
+        button.configuration = style;
+        button.accessibilityLabel = style.title;
+        [button addTarget:self action:@selector(acknowledgeGlobalEdit) forControlEvents:UIControlEventPrimaryActionTriggered];
+        UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        CGFloat desiredWidth = ceil([style.title sizeWithAttributes:@{NSFontAttributeName:font}].width) + 28;
+        CGFloat available = CGRectGetWidth(tableView.bounds) - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right;
+        button.frame = CGRectMake(0, 0, MIN(desiredWidth, MAX(86, floor(available * 0.48))), MAX(44, ceil(font.lineHeight) + 12));
+        cell.accessoryView = button;
         return cell;
     }
     if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
