@@ -437,12 +437,32 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 - (BOOL)showsGlobalNotice {
     return self.sharingEnabled && !self.sharingExcluded && !self.sharedLastEditor && !self.globalEditAcknowledged;
 }
+- (BOOL)locksSettingsInSection:(NSInteger)section {
+    return [self showsGlobalNotice] && section != RTLCNoticeSection && section != RTLCGlobalSection;
+}
+- (void)updateEditingStateForCell:(UITableViewCell *)cell section:(NSInteger)section {
+    BOOL locked = [self locksSettingsInSection:section];
+    cell.userInteractionEnabled = !locked;
+    cell.contentView.alpha = locked ? 0.42 : 1.0;
+    cell.accessoryView.alpha = locked ? 0.42 : 1.0;
+    if (locked) cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
+    else cell.accessibilityTraits &= ~UIAccessibilityTraitNotEnabled;
+}
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
+    [self updateEditingStateForCell:cell section:path.section];
+}
 - (void)refreshGlobalNotice {
     if (self.trackingAppearance) return;
     BOOL visible = [self showsGlobalNotice];
     if (self.noticeVisible == visible) return;
     self.noticeVisible = visible;
-    [UIView performWithoutAnimation:^{ [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:RTLCNoticeSection] withRowAnimation:UITableViewRowAnimationNone]; }];
+    [UIView performWithoutAnimation:^{
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:RTLCNoticeSection] withRowAnimation:UITableViewRowAnimationNone];
+        for (UITableViewCell *cell in self.tableView.visibleCells) {
+            NSIndexPath *path = [self.tableView indexPathForCell:cell];
+            if (path) [self updateEditingStateForCell:cell section:path.section];
+        }
+    }];
 }
 - (void)acknowledgeGlobalEdit {
     if (![self showsGlobalNotice]) return;
@@ -708,6 +728,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [UIView performWithoutAnimation:^{ [self refreshCaptureFooter]; }];
 }
 - (void)commitSettings {
+    if ([self showsGlobalNotice]) return;
     if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested,
                                      self.sizePercent, self.activePercent, self.idlePercent, self.previewIdle);
 }
@@ -792,6 +813,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     });
 }
 - (void)dragAppearance:(RTLCSettingsSlider *)slider {
+    if ([self showsGlobalNotice]) return;
     if (slider.ignoresTrackingUntilNewTouch) return;
     if (@available(iOS 26.0, *)) {
         if (slider.isTracking) {
@@ -811,7 +833,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
-    if (!slider.ignoresTrackingUntilNewTouch) {
+    if (!slider.ignoresTrackingUntilNewTouch && ![self showsGlobalNotice]) {
         if (slider.tag == 101) self.followingActiveSlider = NO;
         [self applySlider:slider settle:YES];
         if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
@@ -828,6 +850,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self refreshGlobalNotice];
 }
 - (void)startAppearance:(RTLCSettingsSlider *)slider {
+    if ([self showsGlobalNotice]) return;
     self.trackingAppearance = YES;
     [self.view endEditing:YES];
     if (@available(iOS 26.0, *)) {
@@ -841,6 +864,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self commitSettings];
 }
 - (void)enterAppearance:(UIButton *)button {
+    if ([self showsGlobalNotice]) return;
     NSInteger row = button.tag - 200, lo = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
     NSInteger hi = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
     NSString *message = [NSString stringWithFormat:RTLCText(@"请输入 %ld–%ld 之间的整数百分比。",
@@ -866,6 +890,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         NSInteger value = 0;
         if (![scanner scanInteger:&value] || !scanner.isAtEnd) return;
         RTLCSettingsController *panel = weakSelf;
+        if (!panel || [panel showsGlobalNotice]) return;
         [panel setAppearanceRow:row percent:value settle:NO];
         [panel updateAppearanceControls:row synchronizeSlider:YES];
         [panel commitSettings];
@@ -977,7 +1002,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         UIAction *item = [UIAction actionWithTitle:RTLCSettingsGestureTitle(doubleTap) image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
                 RTLCSettingsController *panel = weakSelf;
-                if (!panel || panel.doubleTapSettings == doubleTap) return;
+                if (!panel || [panel showsGlobalNotice] || panel.doubleTapSettings == doubleTap) return;
                 panel.doubleTapSettings = doubleTap;
                 if (panel.onSettingsGestureChange) panel.onSettingsGestureChange(doubleTap);
                 [panel updateSettingsGestureButton:weakButton];
@@ -1048,7 +1073,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
     BOOL timing = (path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1);
-    return timing ? path : nil;
+    return timing && ![self locksSettingsInSection:path.section] ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
@@ -1057,7 +1082,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self openTimingPicker:(UIButton *)accessory.arrangedSubviews.firstObject];
 }
 - (void)openTimingPicker:(UIButton *)chip {
-    if (!chip.window || self.presentedViewController) return;
+    if ([self showsGlobalNotice] || !chip.window || self.presentedViewController) return;
     RTLCTimingKind kind = (RTLCTimingKind)chip.tag;
     RTLCTimingPicker *chooser = [RTLCTimingPicker new];
     chooser.kind = kind;
@@ -1065,7 +1090,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     __weak RTLCSettingsController *weakPanel = self;
     chooser.onValueChange = ^(NSInteger value) {
         RTLCSettingsController *panel = weakPanel;
-        if (!panel || value == [panel valueForTimingKind:kind]) return;
+        if (!panel || [panel showsGlobalNotice] || value == [panel valueForTimingKind:kind]) return;
         if (kind == RTLCTimingIdle) panel.idleDelay = value;
         else if (kind == RTLCTimingDrag) panel.dragHold = value;
         else if (kind == RTLCTimingHold) panel.settingsHold = value;
@@ -1105,7 +1130,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         UIAction *item = [UIAction actionWithTitle:[self titleForDepth:depth] image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
                 RTLCSettingsController *panel = weakSelf;
-                if (!panel || panel.idleDepth == depth) return;
+                if (!panel || [panel showsGlobalNotice] || panel.idleDepth == depth) return;
                 panel.idleDepth = depth;
                 if (panel.onDepthChange) panel.onDepthChange(depth);
                 [panel updateDepthButton:weakButton];
@@ -1275,6 +1300,10 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         }
         return;
     }
+    if ([self showsGlobalNotice]) {
+        [sender setOn:!sender.isOn animated:NO];
+        return;
+    }
     if (sender.tag == 0) {
         BOOL previous = self.idleRetraction;
         self.idleRetraction = sender.isOn;
@@ -1337,6 +1366,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self refreshGlobalNotice];
 }
 - (void)restoreDefaults:(UIButton *)sender {
+    if ([self showsGlobalNotice]) return;
     if (self.onReset && self.onReset((RTLCResetScope)sender.tag)) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能恢复默认", @"Could Not Reset", @"無法恢復預設設定", @"初期設定に戻せませんでした", @"기본값으로 복원할 수 없음")
         message:RTLCText(@"暂时无法保存共享设置，原有设置未改动。",
