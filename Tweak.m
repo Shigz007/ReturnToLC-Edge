@@ -139,15 +139,15 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @end
 
 @implementation RTLCSettingsSlider
-- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     self.ignoresTrackingUntilNewTouch = NO;
-    return [super beginTracking:touch withEvent:event];
+    return [super beginTrackingWithTouch:touch withEvent:event];
 }
-- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
-    return self.ignoresTrackingUntilNewTouch ? NO : [super continueTracking:touch withEvent:event];
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    return self.ignoresTrackingUntilNewTouch ? NO : [super continueTrackingWithTouch:touch withEvent:event];
 }
-- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event {
-    if (!self.ignoresTrackingUntilNewTouch) [super endTracking:touch withEvent:event];
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (!self.ignoresTrackingUntilNewTouch) [super endTrackingWithTouch:touch withEvent:event];
 }
 - (void)accessibilityIncrement {
     self.ignoresTrackingUntilNewTouch = NO;
