@@ -362,7 +362,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic) float activeThumbPercent;
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
 @property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
-@property(nonatomic) BOOL globalEditAcknowledged, noticeVisible;
+@property(nonatomic) BOOL globalEditAcknowledged, noticeVisible, sharedLastEditor, trackingAppearance;
 @property(nonatomic, copy) void (^onDepthChange)(NSInteger depth);
 @property(nonatomic, copy) void (^onTimingChange)(RTLCTimingKind kind, NSInteger value);
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
@@ -435,9 +435,10 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     if (self.onDismiss) self.onDismiss();
 }
 - (BOOL)showsGlobalNotice {
-    return self.sharingEnabled && !self.sharingExcluded && !self.globalEditAcknowledged;
+    return self.sharingEnabled && !self.sharingExcluded && !self.sharedLastEditor && !self.globalEditAcknowledged;
 }
 - (void)refreshGlobalNotice {
+    if (self.trackingAppearance) return;
     BOOL visible = [self showsGlobalNotice];
     if (self.noticeVisible == visible) return;
     self.noticeVisible = visible;
@@ -810,17 +811,24 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
-    if (slider.ignoresTrackingUntilNewTouch) return;
-    if (slider.tag == 101) self.followingActiveSlider = NO;
-    [self applySlider:slider settle:YES];
-    if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
+    if (!slider.ignoresTrackingUntilNewTouch) {
+        if (slider.tag == 101) self.followingActiveSlider = NO;
+        [self applySlider:slider settle:YES];
+        if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
+    }
+    self.trackingAppearance = NO;
+    [self refreshGlobalNotice];
 }
 - (void)cancelAppearance:(UISlider *)slider {
-    if (slider.tag != 101) return;
-    self.followingActiveSlider = NO;
-    [self updateAppearanceControls:2 synchronizeSlider:YES];
+    if (slider.tag == 101) {
+        self.followingActiveSlider = NO;
+        [self updateAppearanceControls:2 synchronizeSlider:YES];
+    }
+    self.trackingAppearance = NO;
+    [self refreshGlobalNotice];
 }
 - (void)startAppearance:(RTLCSettingsSlider *)slider {
+    self.trackingAppearance = YES;
     [self.view endEditing:YES];
     if (@available(iOS 26.0, *)) {
         double raw = slider.tag == 102 ? fmin(self.activePercent, RTLCIdlePercentFromFraction(slider.value)) : slider.value;
@@ -1471,15 +1479,26 @@ static char RTLCGeometryContext;
         for (NSString *key in patch) [defaults setObject:patch[key] forKey:key];
     }
     if (self.usingSharedProfile) {
-        RTLCSharedWrite(self.sharedProfileURL, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedPatch(state, self.sharedAppID, patch);
+        __block BOOL lastEditor = NO;
+        BOOL saved = RTLCSharedWrite(self.sharedProfileURL, ^BOOL(NSMutableDictionary *state) {
+            if (!RTLCSharedPatch(state, self.sharedAppID, patch, local)) return NO;
+            lastEditor = RTLCSharedIsLastEditor(state, self.sharedAppID);
+            return YES;
         });
+        RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
+        if (saved && panel && panel.sharedLastEditor != lastEditor) {
+            panel.sharedLastEditor = lastEditor;
+            // Don't change cell layout inside a control action or during a slider drag.
+            __weak RTLCSettingsController *weakPanel = panel;
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakPanel refreshGlobalNotice]; });
+        }
     }
 }
 - (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state {
     panel.sharingAvailable = self.sharedProfileURL != nil && self.sharedAppID.length > 0;
     panel.sharingEnabled = RTLCSharedEnabled(state);
     panel.sharingExcluded = RTLCSharedExcluded(state, self.sharedAppID);
+    panel.sharedLastEditor = RTLCSharedIsLastEditor(state, self.sharedAppID);
     panel.idleRetraction = self.idleRetraction;
     panel.idleDelay = self.idleDelay;
     panel.dragHold = self.dragHold;
@@ -2237,7 +2256,7 @@ static char RTLCGeometryContext;
         if (!overlay || !settings) return NO;
         NSDictionary *seed = [overlay currentProfileSnapshot];
         BOOL saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled, seed);
+            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled, seed, overlay.sharedAppID);
             return RTLCSharedSetExcluded(shared, overlay.sharedAppID, enabled);
         });
         if (!saved) return NO;
@@ -2265,11 +2284,7 @@ static char RTLCGeometryContext;
         } else if (overlay.usingSharedProfile) {
             // Drop only these overrides; other preferences and exclusions stay intact.
             if (!RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-                if (!RTLCSharedApplies(shared, overlay.sharedAppID)) return NO;
-                NSMutableDictionary *profile = [RTLCSharedDictionary(shared[RTLCSharedProfileKey]) mutableCopy];
-                [profile removeObjectsForKeys:keys];
-                shared[RTLCSharedProfileKey] = profile;
-                return YES;
+                return RTLCSharedResetKeys(shared, overlay.sharedAppID, keys);
             })) return NO;
         }
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -2278,7 +2293,9 @@ static char RTLCGeometryContext;
         if (scope == RTLCResetPosition || scope == RTLCResetAll) overlay.landscapeFraction = NAN;
         if (scope == RTLCResetBehavior || scope == RTLCResetAll) [overlay clearPendingTap];
         if (scope == RTLCResetPosition) {
-            [overlay refreshEffectiveProfile];
+            NSDictionary *state = [overlay refreshEffectiveProfile];
+            settings.sharedLastEditor = RTLCSharedIsLastEditor(state, overlay.sharedAppID);
+            [settings refreshGlobalNotice];
             [overlay layoutIfNeeded];
             return YES;
         }
