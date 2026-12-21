@@ -130,8 +130,6 @@ static NSString *RTLCPreviewLanguageDiagnostic(void) {
             @"언어 확인(테스트 전용)\nLiveContainer 리소스: %@\n게스트 앱 리소스: %@\niOS 선호 언어(이 프로세스): %@"),
             hostLanguage, guestLanguage, preferred];
 }
-static const NSInteger RTLCSettingsGestureButtonTag = 205;
-static const NSInteger RTLCDepthButtonTag = 206;
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击", @"Double Tap", @"點兩下", @"ダブルタップ", @"두 번 탭") : RTLCText(@"长按松手", @"Hold and Release", @"長按後放開", @"長押しして放す", @"길게 누른 뒤 떼기");
@@ -436,7 +434,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 1) return RTLCText(@"侧键行为", @"Edge Button Behavior", @"側鍵行為", @"サイドボタンの動作", @"사이드 버튼 동작");
-    if (section == 2) return RTLCText(@"进入设置方式", @"Open Settings", @"開啟設定的方式", @"設定を開く", @"설정 열기");
+    if (section == 2) return RTLCText(@"进入设置", @"Open Settings", @"開啟設定", @"設定を開く", @"설정 열기");
     if (section == 3) return RTLCText(@"全局设置", @"Global Settings", @"全域設定", @"共通設定", @"전역 설정");
     return nil;
 }
@@ -583,8 +581,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     for (UITableViewCell *cell in table.visibleCells) {
         NSIndexPath *path = [table indexPathForCell:cell];
         if (!path) continue;
-        BOOL standardRow = path.section != 0 && path.section < 5 &&
-                           !(path.section == 2 && path.row == 0) && !(path.section == 1 && path.row == 4);
+        BOOL standardRow = path.section != 0 && path.section < 5;
         UILayoutGuide *guide = (standardRow ? [self titleGuideInView:cell.contentView] : nil)
                                ?: cell.contentView.layoutMarginsGuide;
         if (!guide.owningView || CGRectIsEmpty(guide.layoutFrame)) continue;
@@ -1073,57 +1070,40 @@ static NSString *RTLCTimingValue(NSInteger value) {
     }
     BOOL depthRow = path.section == 1 && path.row == 4;
     if (depthRow || (path.section == 2 && path.row == 0)) {
-        UILabel *label = [UILabel new];
-        label.text = depthRow
+        content.text = depthRow
             ? RTLCText(@"收起深度", @"Retraction Depth", @"收起深度", @"収納の深さ", @"접기 깊이")
-            : RTLCText(@"进入设置方式", @"Open Settings With", @"開啟設定的方式", @"設定を開く方法", @"설정 열기 방식");
-        label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        label.adjustsFontForContentSizeCategory = YES;
-        label.numberOfLines = 0;
-        label.isAccessibilityElement = NO;
+            : RTLCText(@"进入方式", @"Gesture", @"開啟方式", @"開く方法", @"열기 방식");
+        content.textProperties.numberOfLines = 0;
+        cell.contentConfiguration = content;
 
         UIButton *mode = [UIButton buttonWithType:UIButtonTypeSystem];
         UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
         style.baseForegroundColor = UIColor.secondaryLabelColor;
-        mode.tintColor = UIColor.secondaryLabelColor;
-        mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
         style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
         mode.configuration = style;
-        mode.tag = depthRow ? RTLCDepthButtonTag : RTLCSettingsGestureButtonTag;
+        mode.tintColor = UIColor.secondaryLabelColor;
+        mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+        mode.titleLabel.adjustsFontForContentSizeCategory = YES;
         mode.showsMenuAsPrimaryAction = YES;
         mode.changesSelectionAsPrimaryAction = YES;
         mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
-        mode.accessibilityLabel = label.text;
+        mode.accessibilityLabel = content.text;
         if (depthRow) [self updateDepthButton:mode];
         else [self updateSettingsGestureButton:mode];
 
-        // Reserve the longer label and menu indicator without ever writing the frame.
-        NSDictionary *attributes = @{NSFontAttributeName: label.font};
+        // Size for every choice so selecting a longer label never shifts the indicator.
+        UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        NSDictionary *attributes = @{NSFontAttributeName: font};
         NSArray<NSString *> *choices = depthRow
             ? @[[self titleForDepth:0], [self titleForDepth:1], [self titleForDepth:2]]
             : @[RTLCSettingsGestureTitle(NO), RTLCSettingsGestureTitle(YES)];
         CGFloat widestChoice = 0;
         for (NSString *choice in choices) widestChoice = MAX(widestChoice, [choice sizeWithAttributes:attributes].width);
-        NSLayoutConstraint *reserveWidth = [mode.widthAnchor constraintGreaterThanOrEqualToConstant:ceil(widestChoice) + 40];
-        reserveWidth.priority = UILayoutPriorityDefaultHigh;
-        [mode setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
-
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, mode]];
-        row.translatesAutoresizingMaskIntoConstraints = NO;
-        row.axis = UILayoutConstraintAxisHorizontal;
-        row.alignment = UIStackViewAlignmentCenter;
-        row.spacing = 8;
-        [cell.contentView addSubview:row];
-        UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
-        [NSLayoutConstraint activateConstraints:@[
-            [row.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-            [row.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-            [row.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:2],
-            [row.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-2],
-            [mode.heightAnchor constraintGreaterThanOrEqualToConstant:44],
-            [mode.widthAnchor constraintLessThanOrEqualToAnchor:row.widthAnchor multiplier:0.58],
-            reserveWidth
-        ]];
+        CGFloat available = CGRectGetWidth(tableView.bounds) - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right;
+        CGFloat accessoryWidth = MIN(ceil(widestChoice) + 44, MAX(90, floor(available * 0.50)));
+        mode.frame = CGRectMake(0, 0, accessoryWidth, MAX(44, ceil(font.lineHeight)));
+        // Menus, time-value stacks and switches share UIKit's accessory alignment.
+        cell.accessoryView = mode;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
@@ -1247,11 +1227,11 @@ static NSString *RTLCTimingValue(NSInteger value) {
         [self syncVisibleSettingSwitch:self.islandAvoidance section:1 row:1];
         NSIndexPath *modePath = [NSIndexPath indexPathForRow:0 inSection:2];
         UITableViewCell *modeCell = [self.tableView cellForRowAtIndexPath:modePath];
-        [self updateSettingsGestureButton:(UIButton *)[modeCell.contentView viewWithTag:RTLCSettingsGestureButtonTag]];
+        [self updateSettingsGestureButton:(UIButton *)modeCell.accessoryView];
         [self refreshTimingRows];
         if (self.idleRetraction) {
             UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:1]];
-            [self updateDepthButton:(UIButton *)[cell.contentView viewWithTag:RTLCDepthButtonTag]];
+            [self updateDepthButton:(UIButton *)cell.accessoryView];
         }
         [self refreshBehaviorFooter];
         [self syncVisibleSettingSwitch:self.captureRequested section:4 row:0];
