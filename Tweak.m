@@ -55,6 +55,10 @@ static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
 }
 static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
+static NSAttributedString *RTLCPercentTitle(NSString *value) {
+    UIFont *font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
+    return [[NSAttributedString alloc] initWithString:value attributes:@{NSFontAttributeName:font}];
+}
 static const UIViewAnimationOptions animationOptions =
     UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
 
@@ -218,9 +222,9 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         [slider setValue:display animated:NO];
     NSString *formatted = RTLCPercent((int)value);
     if (![slider.accessibilityValue isEqualToString:formatted]) slider.accessibilityValue = formatted;
-    if (number && ![number.configuration.title isEqualToString:formatted]) {
+    if (number && ![number.configuration.attributedTitle.string isEqualToString:formatted]) {
         UIButtonConfiguration *config = number.configuration;
-        config.title = formatted;
+        config.attributedTitle = RTLCPercentTitle(formatted);
         number.configuration = config;
         number.accessibilityValue = formatted;
     }
@@ -329,7 +333,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     config.baseForegroundColor = UIColor.secondaryLabelColor;
     config.baseBackgroundColor = UIColor.tertiaryLabelColor;
-    config.title = value;
+    config.attributedTitle = RTLCPercentTitle(value);
+    config.titleLineBreakMode = NSLineBreakByClipping;
     config.image = [UIImage systemImageNamed:@"pencil"
                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10
                                                               weight:UIImageSymbolWeightSemibold]];
@@ -342,7 +347,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     number.accessibilityValue = value;
     [number addTarget:self action:@selector(enterAppearance:) forControlEvents:UIControlEventTouchUpInside];
     [number setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [[number.widthAnchor constraintEqualToConstant:78] setActive:YES];
+    // Leave room for widest value (three tabular digits plus %), insets and pencil.
+    [[number.widthAnchor constraintEqualToConstant:94] setActive:YES];
     [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
 
     UISlider *slider = [UISlider new];
