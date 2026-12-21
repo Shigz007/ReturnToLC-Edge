@@ -282,8 +282,8 @@ static NSString *RTLCResetTitle(RTLCResetScope scope) {
 
 typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTLCTimingDouble, RTLCTimingDrag };
 
-static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 70 : kind == RTLCTimingDrag ? 25 : 15; }
-static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 800 : kind == RTLCTimingHold ? 150 : 45; }
+static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 70 : kind == RTLCTimingDrag ? 20 : 15; }
+static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 800 : kind == RTLCTimingHold ? 120 : kind == RTLCTimingDrag ? 50 : 45; }
 static NSInteger RTLCTimingDefault(RTLCTimingKind kind) {
     return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100) : kind == RTLCTimingDrag ? lround(RTLCHoldDuration * 100) : lround(RTLCDoubleTapInterval * 100);
 }
