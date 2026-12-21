@@ -1,5 +1,6 @@
 #include "../RTLCGesture.h"
 #include "../RTLCCapture.h"
+#include "../RTLCAppearancePreview.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -164,6 +165,14 @@ static void captureGeometry(void) {
 }
 int main(void) {
     captureGeometry();
+    assert(RTLCStep(-5, 5, 2) == 0 && RTLCStep(9, 5, 2) == 4);
+    assert(RTLCStep(1.49, 5, 2) == 1 && RTLCStep(1.50, 5, 2) == 2);
+    assert(RTLCSizePercent(0) == 80 && RTLCSizePercent(4) == 120 && RTLCSizePercent(NAN) == 100);
+    assert(RTLCOpacityPercent(-1) == 70 && RTLCOpacityPercent(9) == 100 && RTLCOpacityPercent(NAN) == 100);
+    closeTo(RTLCSizeWidth(2), 9);
+    closeTo(RTLCSizeHeight(2), 58);
+    closeTo(RTLCSizeHitHeight(0), 76);
+    closeTo(RTLCSizeHitHeight(4), 81.6);
     landscape();
     tapAndHold();
     settingsEntry();

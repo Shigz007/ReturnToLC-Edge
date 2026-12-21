@@ -6,6 +6,7 @@
 #import <dlfcn.h>
 #import "RTLCGesture.h"
 #import "RTLCCapture.h"
+#import "RTLCAppearancePreview.h"
 
 // LiveContainer exposes its guest state through these NSUserDefaults methods.
 // Check availability at runtime to avoid a hard dependency on its internals.
@@ -44,8 +45,13 @@ static NSString *const RTLCIslandKey = @"ReturnToLC.edge.islandAvoidance";
 static NSString *const RTLCCaptureKey = @"ReturnToLC.edge.experimentalCaptureHiding";
 static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
 
-static const CGFloat pillWidth = 9, pillHeight = 58, edgeGap = 3;
-static const CGFloat hitWidth = 32, hitHeight = 76;
+static NSString *const RTLCSizeKey = @"ReturnToLC.edge.sizeIndex";
+static NSString *const RTLCOpacityKey = @"ReturnToLC.edge.opacityIndex";
+static const CGFloat edgeGap = 3, hitWidth = 32;
+static NSString *RTLCText(NSString *zh, NSString *en) {
+    return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
+}
+static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
 static const UIViewAnimationOptions animationOptions =
     UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
 
@@ -121,89 +127,162 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @end
 
 @interface RTLCSettingsController : UITableViewController
-@property(nonatomic) BOOL idleRetraction;
-@property(nonatomic) BOOL islandAvoidance;
-@property(nonatomic) BOOL captureRequested;
+@property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
+@property(nonatomic) NSInteger sizeIndex, opacityIndex;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
-@property(nonatomic, copy) void (^onChange)(BOOL idle, BOOL island, BOOL capture);
+@property(nonatomic, weak) UILabel *sizeLabel, *opacityLabel;
+@property(nonatomic, copy) void (^onChange)(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger opacity);
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 @end
 
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"侧键设置";
+    self.title = RTLCText(@"侧键设置", @"Edge Button Settings");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
 }
-- (void)closeSettings {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+- (void)closeSettings { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 2 : 1;
+    return section < 2 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return @"闲置 3 秒后侧键可部分收起。横屏避让开启时，侧键停靠在灵动岛对侧，回到竖屏时恢复原位。";
-    if (section == 2) return @"仅恢复上面的开关，不会重置侧键位置。";
-    if (self.captureStatus == RTLCCaptureUnavailable) return @"此环境未能挂载实验渲染层，侧键保持正常显示，也可能出现在截图和录屏中。";
-    if (self.captureStatus == RTLCCaptureLayerReady) return @"已启用实验渲染层。实际是否隐藏，请用系统截图或录屏确认。若玻璃外观异常，可立即关掉。";
-    return @"默认关闭。只尝试从截图和录屏中隐藏侧键，不隐藏 App 内容。";
+    if (section == 0) return RTLCText(@"屏幕上的侧键会即时预览。大小和不透明度默认都是 100%。",
+                                     @"Changes preview on the actual button. Size and opacity default to 100%.");
+    if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
+                                     @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
+    if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
+                                     @"Resets appearance and switches without moving the saved button position.");
+    if (self.captureStatus == RTLCCaptureUnavailable)
+        return RTLCText(@"实验渲染层不可用，已恢复正常显示。",
+                        @"The experimental rendering layer is unavailable. Normal rendering is in use.");
+    if (self.captureStatus == RTLCCaptureLayerReady)
+        return RTLCText(@"已启用实验渲染层。请实际截屏或录屏确认；外观异常时可关闭。",
+                        @"The experimental layer is active. Check a screenshot or recording and turn it off if the button looks wrong.");
+    return RTLCText(@"默认关闭。仅尝试从截图和录屏中隐藏侧键。",
+                    @"Off by default. Tries to hide only the edge button in screenshots and recordings.");
 }
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status {
     if (self.captureStatus == status) return;
     self.captureStatus = status;
-    if (self.isViewLoaded) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1]
-                                       withRowAnimation:UITableViewRowAnimationNone];
+    if (self.isViewLoaded) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:2]
+                                        withRowAnimation:UITableViewRowAnimationNone];
+}
+- (void)commitSettings {
+    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested,
+                                     self.sizeIndex, self.opacityIndex);
+}
+- (NSString *)appearanceName:(BOOL)size {
+    return size ? RTLCText(@"侧键大小", @"Button Size") : RTLCText(@"不透明度", @"Opacity");
+}
+- (NSString *)appearanceValue:(BOOL)size index:(NSInteger)index {
+    return RTLCPercent(size ? RTLCSizePercent(index) : RTLCOpacityPercent(index));
+}
+- (void)changeAppearance:(UIControl *)sender {
+    BOOL size = sender.tag == 0;
+    double raw = [sender isKindOfClass:UISlider.class] ? ((UISlider *)sender).value :
+        ((UISegmentedControl *)sender).selectedSegmentIndex;
+    NSInteger index = RTLCStep(raw, size ? RTLCSizeCount : RTLCOpacityCount,
+                                  size ? RTLCSizeDefault : RTLCOpacityDefault);
+    if (size) self.sizeIndex = index; else self.opacityIndex = index;
+    NSString *value = [self appearanceValue:size index:index];
+    UILabel *label = size ? self.sizeLabel : self.opacityLabel;
+    label.text = [NSString stringWithFormat:@"%@ · %@", [self appearanceName:size], value];
+    sender.accessibilityValue = value;
+    [self commitSettings];
+}
+- (UITableViewCell *)appearanceCell:(BOOL)size {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    NSInteger count = size ? RTLCSizeCount : RTLCOpacityCount;
+    NSInteger index = size ? self.sizeIndex : self.opacityIndex;
+    NSString *name = [self appearanceName:size], *value = [self appearanceValue:size index:index];
+    UILabel *label = [UILabel new];
+    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    label.adjustsFontForContentSizeCategory = YES;
+    label.numberOfLines = 0;
+    label.text = [NSString stringWithFormat:@"%@ · %@", name, value];
+    if (size) self.sizeLabel = label; else self.opacityLabel = label;
+    UIControl *control;
+    if (@available(iOS 26.0, *)) {
+        UISlider *slider = [UISlider new];
+        slider.minimumValue = 0;
+        slider.maximumValue = count - 1;
+        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:count];
+        track.allowsTickValuesOnly = YES;
+        slider.trackConfiguration = track;
+        slider.value = index;
+        control = slider;
+    } else {
+        NSMutableArray<NSString *> *titles = [NSMutableArray array];
+        for (NSInteger i = 0; i < count; ++i) [titles addObject:[self appearanceValue:size index:i]];
+        UISegmentedControl *segments = [[UISegmentedControl alloc] initWithItems:titles];
+        segments.selectedSegmentIndex = index;
+        control = segments;
+    }
+    control.tag = size ? 0 : 1;
+    control.accessibilityLabel = name;
+    control.accessibilityValue = value;
+    [control addTarget:self action:@selector(changeAppearance:) forControlEvents:UIControlEventValueChanged];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label, control]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 8;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:stack];
+    UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:margins.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor]
+    ]];
+    return cell;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == 0) return [self appearanceCell:path.row == 0];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == 0) {
-        BOOL idle = path.row == 0;
-        content.text = idle ? @"闲置收起" : @"横屏避让灵动岛";
-        UISwitch *toggle = [UISwitch new];
-        toggle.on = idle ? self.idleRetraction : self.islandAvoidance;
-        toggle.accessibilityLabel = content.text;
-        [toggle addTarget:self action:idle ? @selector(changeIdle:) : @selector(changeIsland:)
-         forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = toggle;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    } else if (path.section == 1) {
-        content.text = @"截屏和录屏隐藏侧键（实验）";
-        UISwitch *toggle = [UISwitch new];
-        toggle.on = self.captureRequested;
-        toggle.accessibilityLabel = content.text;
-        [toggle addTarget:self action:@selector(changeCapture:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = toggle;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    } else {
-        content.text = @"恢复默认设置";
+    if (path.section == 3) {
+        content.text = RTLCText(@"恢复默认设置", @"Restore Defaults");
         content.textProperties.color = UIColor.systemBlueColor;
         cell.accessibilityTraits |= UIAccessibilityTraitButton;
+    } else {
+        UISwitch *toggle = [UISwitch new];
+        toggle.tag = path.section == 2 ? 2 : path.row;
+        if (toggle.tag == 0) {
+            content.text = RTLCText(@"闲置收起", @"Idle Retraction");
+            toggle.on = self.idleRetraction;
+        } else if (toggle.tag == 1) {
+            content.text = RTLCText(@"横屏避让灵动岛", @"Avoid Dynamic Island");
+            toggle.on = self.islandAvoidance;
+        } else {
+            content.text = RTLCText(@"截屏和录屏隐藏侧键（实验）", @"Hide in Capture (Experimental)");
+            toggle.on = self.captureRequested;
+        }
+        toggle.accessibilityLabel = content.text;
+        [toggle addTarget:self action:@selector(changeSwitch:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     cell.contentConfiguration = content;
     return cell;
 }
-- (void)changeIdle:(UISwitch *)sender {
-    self.idleRetraction = sender.isOn;
-    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested);
-}
-- (void)changeIsland:(UISwitch *)sender {
-    self.islandAvoidance = sender.isOn;
-    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested);
-}
-- (void)changeCapture:(UISwitch *)sender {
-    self.captureRequested = sender.isOn;
-    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested);
+- (void)changeSwitch:(UISwitch *)sender {
+    if (sender.tag == 0) self.idleRetraction = sender.isOn;
+    else if (sender.tag == 1) self.islandAvoidance = sender.isOn;
+    else self.captureRequested = sender.isOn;
+    [self commitSettings];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.section != 2) return;
+    if (path.section != 3) return;
     self.idleRetraction = self.islandAvoidance = YES;
     self.captureRequested = NO;
-    if (self.onChange) self.onChange(YES, YES, NO);
-    [tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]
+    self.sizeIndex = RTLCSizeDefault;
+    self.opacityIndex = RTLCOpacityDefault;
+    [self commitSettings];
+    [tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]
              withRowAnimation:UITableViewRowAnimationNone];
 }
 @end
@@ -225,6 +304,7 @@ static char RTLCGeometryContext;
 @property(nonatomic, weak) UINavigationController *settingsPanel;
 @property(nonatomic) BOOL captureRequested;
 @property(nonatomic) BOOL captureAttempted;
+@property(nonatomic) NSInteger sizeIndex, opacityIndex;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
 @property(nonatomic) CGFloat originalShadowOpacity;
 @property(nonatomic, strong) RTLCCaptureField *captureField;
@@ -261,10 +341,10 @@ static char RTLCGeometryContext;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.accessibilityLabel = @"返回 LiveContainer";
-    self.accessibilityHint = @"轻点返回，长按可拖动或打开侧键设置";
+    self.accessibilityLabel = RTLCText(@"返回 LiveContainer", @"Return to LiveContainer");
+    self.accessibilityHint = RTLCText(@"轻点返回，长按可拖动或打开侧键设置", @"Tap to return; hold to drag or open settings");
     self.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc]
-        initWithName:@"侧键设置" target:self selector:@selector(accessSettings:)]];
+        initWithName:RTLCText(@"侧键设置", @"Edge Button Settings") target:self selector:@selector(accessSettings:)]];
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     _leading = [defaults boolForKey:RTLCSideKey];
@@ -276,14 +356,18 @@ static char RTLCGeometryContext;
     _idleRetraction = [defaults objectForKey:RTLCIdleKey] ? [defaults boolForKey:RTLCIdleKey] : YES;
     _islandAvoidance = [defaults objectForKey:RTLCIslandKey] ? [defaults boolForKey:RTLCIslandKey] : YES;
     _captureRequested = [defaults boolForKey:RTLCCaptureKey];
+    NSNumber *size = [defaults objectForKey:RTLCSizeKey], *opacity = [defaults objectForKey:RTLCOpacityKey];
+    _sizeIndex = [size isKindOfClass:NSNumber.class] ? RTLCStep(size.doubleValue, RTLCSizeCount, RTLCSizeDefault) : RTLCSizeDefault;
+    _opacityIndex = [opacity isKindOfClass:NSNumber.class] ? RTLCStep(opacity.doubleValue, RTLCOpacityCount, RTLCOpacityDefault) : RTLCOpacityDefault;
 
-    _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, pillHeight)];
+    _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCSizeWidth(_sizeIndex), RTLCSizeHeight(_sizeIndex))];
+    _carrier.alpha = RTLCOpacityPercent(_opacityIndex) / 100.0;
     if (!RTLCUsesGlassShadowStyling()) {
         _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
         _carrier.layer.shadowRadius = 2.5;
         _carrier.layer.shadowOpacity = 0.22;
         _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
-                                                                cornerRadius:pillWidth / 2].CGPath;
+                                                                cornerRadius:RTLCSizeWidth(self.sizeIndex) / 2].CGPath;
     }
     _originalShadowOpacity = _carrier.layer.shadowOpacity;
     [self addSubview:_carrier];
@@ -296,7 +380,7 @@ static char RTLCGeometryContext;
     } else {
         _glass = [[UIVisualEffectView alloc] initWithEffect:
                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
-        _glass.layer.cornerRadius = pillWidth / 2;
+        _glass.layer.cornerRadius = RTLCSizeWidth(self.sizeIndex) / 2;
         _glass.clipsToBounds = YES;
     }
     _glass.frame = _carrier.bounds;
@@ -312,7 +396,7 @@ static char RTLCGeometryContext;
     // Fade only the contour. Preserve the glass backdrop during idle retraction.
     _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
     _edgeHighlight.userInteractionEnabled = NO;
-    _edgeHighlight.layer.cornerRadius = pillWidth / 2;
+    _edgeHighlight.layer.cornerRadius = RTLCSizeWidth(self.sizeIndex) / 2;
     _edgeHighlight.layer.borderWidth = 0.5;
     _edgeHighlight.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.26].CGColor;
     [_glass.contentView addSubview:_edgeHighlight];
@@ -478,6 +562,26 @@ static char RTLCGeometryContext;
 - (BOOL)visibleDockLeading {
     return RTLCVisibleDockLeading(self.leading, self.blockedDockSide);
 }
+- (void)resizeButton {
+    CGFloat width = RTLCSizeWidth(self.sizeIndex), height = RTLCSizeHeight(self.sizeIndex);
+    CGRect bounds = CGRectMake(0, 0, width, height);
+    [UIView performWithoutAnimation:^{
+        self.carrier.bounds = bounds;
+        self.carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:width / 2].CGPath;
+        if (self.captureField) {
+            self.captureField.frame = bounds;
+            [self.captureField setNeedsLayout];
+            [self.captureField layoutIfNeeded];
+        } else {
+            self.glass.frame = bounds;
+        }
+        self.edgeHighlight.frame = bounds;
+        self.edgeHighlight.layer.cornerRadius = width / 2;
+        if (@available(iOS 26.0, *)) {} else self.glass.layer.cornerRadius = width / 2;
+    }];
+    if (self.captureCanvas) self.captureAttempted = NO;
+    [self setNeedsLayout];
+}
 - (CGRect)safeMovementArea {
     UIEdgeInsets insets = self.safeAreaInsets;
     CGRect bounds = self.bounds;
@@ -487,14 +591,14 @@ static char RTLCGeometryContext;
         // the physical top of the display instead of guessing from device tilt.
         int camera = [self landscapeCameraSide];
         RTLCInsets margins = {insets.top, insets.left, insets.bottom, insets.right};
-        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), hitHeight, camera);
+        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), RTLCSizeHitHeight(self.sizeIndex), camera);
         margins.left -= RTLCIslandShift(insets.left, camera, true);
         margins.right -= RTLCIslandShift(insets.right, camera, false);
         insets = UIEdgeInsetsMake(margins.top, margins.left, margins.bottom, margins.right);
     }
     CGRect area = UIEdgeInsetsInsetRect(bounds, insets);
-    CGFloat insetX = MIN(edgeGap + pillWidth / 2, MAX(0, area.size.width / 2));
-    CGFloat insetY = MIN(hitHeight / 2, MAX(0, area.size.height / 2));
+    CGFloat insetX = MIN(edgeGap + RTLCSizeWidth(self.sizeIndex) / 2, MAX(0, area.size.width / 2));
+    CGFloat insetY = MIN(RTLCSizeHitHeight(self.sizeIndex) / 2, MAX(0, area.size.height / 2));
     return CGRectInset(area, insetX, insetY);
 }
 - (CGRect)movementAreaForSafeArea:(CGRect)safe {
@@ -503,7 +607,7 @@ static char RTLCGeometryContext;
     if (height <= CGRectGetWidth(bounds) || CGRectIsEmpty(safe)) return safe;
 
     // Landscape already accounts for the same band in RTLCLandscapeInsets.
-    CGFloat halfHit = hitHeight / 2;
+    CGFloat halfHit = RTLCSizeHitHeight(self.sizeIndex) / 2;
     CGFloat lo = MAX(CGRectGetMinY(safe), CGRectGetMinY(bounds) + 0.08 * height + halfHit);
     CGFloat hi = MIN(CGRectGetMaxY(safe), CGRectGetMinY(bounds) + 0.89 * height - halfHit);
     if (lo > hi) return safe;
@@ -637,8 +741,8 @@ static char RTLCGeometryContext;
     [self setNeedsLayout];
 }
 - (CGRect)targetAround:(CGPoint)center {
-    CGFloat offset = [self visibleDockLeading] ? edgeGap + pillWidth / 2 : hitWidth - edgeGap - pillWidth / 2;
-    return CGRectMake(center.x - offset, center.y - hitHeight / 2, hitWidth, hitHeight);
+    CGFloat offset = [self visibleDockLeading] ? edgeGap + RTLCSizeWidth(self.sizeIndex) / 2 : hitWidth - edgeGap - RTLCSizeWidth(self.sizeIndex) / 2;
+    return CGRectMake(center.x - offset, center.y - RTLCSizeHitHeight(self.sizeIndex) / 2, hitWidth, RTLCSizeHitHeight(self.sizeIndex));
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (self.failureAlert || self.settingsPanel || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
@@ -833,15 +937,27 @@ static char RTLCGeometryContext;
     panel.idleRetraction = self.idleRetraction;
     panel.islandAvoidance = self.islandAvoidance;
     panel.captureRequested = self.captureRequested;
+    panel.sizeIndex = self.sizeIndex;
+    panel.opacityIndex = self.opacityIndex;
     panel.captureStatus = self.captureStatus;
     __weak RTLCEdgeOverlay *weakOverlay = self;
-    panel.onChange = ^(BOOL idle, BOOL island, BOOL capture) {
+    panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger opacity) {
         RTLCEdgeOverlay *overlay = weakOverlay;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         [defaults setBool:idle forKey:RTLCIdleKey];
         [defaults setBool:island forKey:RTLCIslandKey];
         overlay.idleRetraction = idle;
         overlay.islandAvoidance = island;
+        if (size != overlay.sizeIndex) {
+            overlay.sizeIndex = size;
+            [defaults setInteger:size forKey:RTLCSizeKey];
+            [overlay resizeButton];
+        }
+        if (opacity != overlay.opacityIndex) {
+            overlay.opacityIndex = opacity;
+            [defaults setInteger:opacity forKey:RTLCOpacityKey];
+            overlay.carrier.alpha = RTLCOpacityPercent(opacity) / 100.0;
+        }
         if (capture != overlay.captureRequested) {
             [defaults setBool:capture forKey:RTLCCaptureKey];
             overlay.captureRequested = capture;
@@ -892,9 +1008,9 @@ static char RTLCGeometryContext;
             while (presenter.presentedViewController) presenter = presenter.presentedViewController;
             if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
                 presenter.isBeingPresented || [presenter isKindOfClass:UIAlertController.class]) return;
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法返回 LiveContainer"
-                message:@"当前 App 没能打开 LiveContainer 的返回链接。" preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"无法返回 LiveContainer", @"Could Not Return to LiveContainer")
+                message:RTLCText(@"当前 App 没能打开 LiveContainer 的返回链接。", @"This app could not open the LiveContainer return link.") preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK") style:UIAlertActionStyleDefault handler:nil]];
             overlay.failureAlert = alert;
             [presenter presentViewController:alert animated:YES completion:nil];
         });
