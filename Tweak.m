@@ -304,7 +304,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 @end
 
-@interface RTLCSettingsController : UITableViewController <UISheetPresentationControllerDelegate>
+@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
@@ -339,47 +339,6 @@ static NSString *RTLCTimingValue(NSInteger value) {
     self.title = RTLCText(@"侧键设置", @"Edge Button Settings");
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
-}
-- (void)applySettingsBackground:(UITableViewCell *)cell sheet:(UISheetPresentationController *)sheet {
-    if (@available(iOS 16.0, *)) {
-        BOOL frosted = [sheet.selectedDetentIdentifier isEqualToString:UISheetPresentationControllerDetentIdentifierMedium] &&
-                       self.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact &&
-                       !UIAccessibilityIsReduceTransparencyEnabled();
-        // Restoring nil after overriding the background can leave a reused row transparent.
-        // Use an explicit grouped background in both modes, including on rows coming into view.
-        UIBackgroundConfiguration *background = [cell defaultBackgroundConfiguration];
-        if (frosted) {
-            // Keep the system grouped shape visible while allowing some backdrop color through.
-            background.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-                UIColor *base = [UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:traits];
-                CGFloat red, green, blue, alpha;
-                if ([base getRed:&red green:&green blue:&blue alpha:&alpha])
-                    return [UIColor colorWithRed:red * 0.90 green:green * 0.90 blue:blue * 0.90 alpha:0.42];
-                return [base colorWithAlphaComponent:0.42];
-            }];
-            background.visualEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-        } else {
-            background.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-            background.visualEffect = nil;
-        }
-        cell.backgroundConfiguration = background;
-    }
-}
-- (void)refreshSettingsBackgroundsForSheet:(UISheetPresentationController *)sheet {
-    [UIView performWithoutAnimation:^{
-        for (UITableViewCell *cell in self.tableView.visibleCells)
-            [self applySettingsBackground:cell sheet:sheet];
-    }];
-}
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    [self refreshSettingsBackgroundsForSheet:self.navigationController.sheetPresentationController];
-}
-- (void)sheetPresentationControllerDidChangeSelectedDetentIdentifier:(UISheetPresentationController *)sheet {
-    [self refreshSettingsBackgroundsForSheet:sheet];
-}
-- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
-    [self applySettingsBackground:cell sheet:self.navigationController.sheetPresentationController];
 }
 - (void)closeSettings {
     [self.view endEditing:YES];
@@ -2009,9 +1968,8 @@ static char RTLCGeometryContext;
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
                                                   [UISheetPresentationControllerDetent largeDetent]];
-    nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium;
     nav.sheetPresentationController.prefersGrabberVisible = YES;
-    nav.sheetPresentationController.delegate = panel;
+    nav.presentationController.delegate = panel;
     self.settingsPanel = nav;
     [self wake];
     if (feedback) [self.settingsFeedback selectionChanged];
