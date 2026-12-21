@@ -438,7 +438,8 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     return self.sharingEnabled && !self.sharingExcluded && !self.sharedLastEditor && !self.globalEditAcknowledged;
 }
 - (BOOL)locksSettingsInSection:(NSInteger)section {
-    return [self showsGlobalNotice] && section != RTLCNoticeSection && section != RTLCGlobalSection;
+    return [self showsGlobalNotice] && section != RTLCNoticeSection &&
+           section != RTLCGlobalSection && section != RTLCFullResetSection;
 }
 - (void)updateEditingStateForCell:(UITableViewCell *)cell section:(NSInteger)section {
     BOOL locked = [self locksSettingsInSection:section];
@@ -1365,9 +1366,8 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     if (!self.sharingEnabled || self.sharingExcluded) self.globalEditAcknowledged = NO;
     [self refreshGlobalNotice];
 }
-- (void)restoreDefaults:(UIButton *)sender {
-    if ([self showsGlobalNotice]) return;
-    if (self.onReset && self.onReset((RTLCResetScope)sender.tag)) return;
+- (void)performRestoreDefaults:(RTLCResetScope)scope {
+    if (self.onReset && self.onReset(scope)) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能恢复默认", @"Could Not Reset", @"無法恢復預設設定", @"初期設定に戻せませんでした", @"기본값으로 복원할 수 없음")
         message:RTLCText(@"暂时无法保存共享设置，原有设置未改动。",
                 @"Shared settings couldn’t be saved. Your settings were not changed.",
@@ -1376,6 +1376,29 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
                 @"현재 공유 설정을 저장할 수 없어 기존 설정은 변경되지 않았습니다.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)restoreDefaults:(UIButton *)sender {
+    RTLCResetScope scope = (RTLCResetScope)sender.tag;
+    if (![self showsGlobalNotice]) {
+        [self performRestoreDefaults:scope];
+        return;
+    }
+    if (scope != RTLCResetAll || self.presentedViewController) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCResetTitle(RTLCResetAll)
+        message:RTLCText(@"这会恢复当前 App 的侧键设置和位置，关闭全局设置并清空排除名单。其他 App 的独立设置不受影响。",
+            @"This resets the edge button settings and position for this app, turns off global settings, and clears the exclusion list. Other apps’ individual settings are unaffected.",
+            @"這會恢復目前 App 的側鍵設定與位置、關閉全域設定並清空排除名單。其他 App 的獨立設定不受影響。",
+            @"この App のエッジボタンの設定と位置を初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
+            @"이 앱의 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소") style:UIAlertActionStyleCancel handler:nil]];
+    __weak RTLCSettingsController *weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"恢复全部", @"Restore All", @"恢復全部", @"すべてリセット", @"모두 복원")
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [weakSelf performRestoreDefaults:RTLCResetAll];
+        }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
