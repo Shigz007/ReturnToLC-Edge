@@ -228,10 +228,11 @@ static NSString *RTLCTimingTitle(RTLCTimingKind kind) {
 static NSString *RTLCTimingDigits(NSInteger value) {
     return [NSString stringWithFormat:@"%ld.%02ld", (long)(value / 100), (long)(value % 100)];
 }
+static NSString *RTLCTimingCompactDigits(NSInteger value) {
+    return value % 100 ? RTLCTimingDigits(value) : [NSString stringWithFormat:@"%ld", (long)(value / 100)];
+}
 static NSString *RTLCTimingValue(NSInteger value) {
-    NSString *digits = value % 100 ? RTLCTimingDigits(value) :
-                       [NSString stringWithFormat:@"%ld", (long)(value / 100)];
-    return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s"), digits];
+    return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s"), RTLCTimingCompactDigits(value)];
 }
 
 @interface RTLCTimingPicker : UIViewController <UIPickerViewDataSource, UIPickerViewDelegate, UIPopoverPresentationControllerDelegate>
@@ -326,6 +327,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic, copy) void (^onDismiss)(void);
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 - (void)refreshTimingRows;
+- (void)openTimingPicker:(UIButton *)chip;
 - (void)refreshGestureFooter;
 - (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing idleWasOn:(BOOL)idleWasOn resetting:(BOOL)resetting;
 @end
@@ -441,8 +443,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
     for (UITableViewCell *cell in table.visibleCells) {
         NSIndexPath *path = [table indexPathForCell:cell];
         if (!path) continue;
-        BOOL standardRow = path.section != 0 && path.section != 4 && (path.section != 1 || path.row <= (self.idleRetraction ? 2 : 1))
-                           && !(path.section == 1 && self.idleRetraction && path.row == 1);
+        BOOL standardRow = path.section != 0 && path.section != 4 &&
+                           !(path.section == 1 && path.row == (self.idleRetraction ? 3 : 2));
         UILayoutGuide *guide = (standardRow ? [self titleGuideInView:cell.contentView] : nil)
                                ?: cell.contentView.layoutMarginsGuide;
         if (!guide.owningView || CGRectIsEmpty(guide.layoutFrame)) continue;
@@ -799,12 +801,43 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 - (void)configureTimingCell:(UITableViewCell *)cell kind:(RTLCTimingKind)kind {
     if (!cell) return;
-    UIListContentConfiguration *content = [UIListContentConfiguration valueCellConfiguration];
+    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     content.text = RTLCTimingTitle(kind);
-    content.secondaryText = RTLCTimingValue([self valueForTimingKind:kind]);
-    content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     cell.contentConfiguration = content;
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    UIStackView *accessory = [cell.accessoryView isKindOfClass:UIStackView.class] ? (UIStackView *)cell.accessoryView : nil;
+    UIButton *chip = (UIButton *)accessory.arrangedSubviews.firstObject;
+    if (!accessory) {
+        chip = [UIButton buttonWithType:UIButtonTypeSystem];
+        chip.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+        [chip addTarget:self action:@selector(openTimingPicker:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        UILabel *unit = [UILabel new];
+        unit.text = RTLCText(@"秒", @"s");
+        unit.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        unit.adjustsFontForContentSizeCategory = YES;
+        unit.textColor = UIColor.secondaryLabelColor;
+        unit.isAccessibilityElement = NO;
+        accessory = [[UIStackView alloc] initWithArrangedSubviews:@[chip, unit]];
+        accessory.alignment = UIStackViewAlignmentCenter;
+        accessory.spacing = 5;
+        cell.accessoryView = accessory;
+    }
+    NSInteger value = [self valueForTimingKind:kind];
+    UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
+                    scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular]];
+    UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
+    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    style.baseForegroundColor = UIColor.labelColor;
+    style.baseBackgroundColor = UIColor.tertiaryLabelColor;
+    style.contentInsets = NSDirectionalEdgeInsetsMake(6, 13, 6, 13);
+    style.attributedTitle = [[NSAttributedString alloc] initWithString:RTLCTimingCompactDigits(value)
+                                                          attributes:@{NSFontAttributeName: font}];
+    chip.configuration = style;
+    chip.tag = kind;
+    chip.accessibilityLabel = content.text;
+    chip.accessibilityValue = RTLCTimingValue(value);
+    CGSize intrinsic = [accessory systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+    accessory.bounds = CGRectMake(0, 0, ceil(intrinsic.width), ceil(intrinsic.height));
+    [cell setNeedsLayout];
 }
 - (void)refreshTimingRows {
     if (self.idleRetraction)
@@ -819,9 +852,12 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
     UITableViewCell *cell = [tableView cellForRowAtIndexPath:path];
-    if (!cell || self.presentedViewController) return;
-    RTLCTimingKind kind = self.idleRetraction && path.row == 1 ? RTLCTimingIdle :
-                          self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold;
+    UIStackView *accessory = [cell.accessoryView isKindOfClass:UIStackView.class] ? (UIStackView *)cell.accessoryView : nil;
+    [self openTimingPicker:(UIButton *)accessory.arrangedSubviews.firstObject];
+}
+- (void)openTimingPicker:(UIButton *)chip {
+    if (!chip.window || self.presentedViewController) return;
+    RTLCTimingKind kind = (RTLCTimingKind)chip.tag;
     RTLCTimingPicker *chooser = [RTLCTimingPicker new];
     chooser.kind = kind;
     chooser.initialValue = [self valueForTimingKind:kind];
@@ -839,10 +875,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
     chooser.modalPresentationStyle = UIModalPresentationPopover;
     UIPopoverPresentationController *popover = chooser.popoverPresentationController;
     popover.delegate = chooser;
-    popover.sourceView = cell;
-    BOOL rtl = cell.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    CGFloat width = MIN(120, CGRectGetWidth(cell.bounds));
-    popover.sourceRect = CGRectMake(rtl ? 0 : CGRectGetWidth(cell.bounds) - width, 0, width, CGRectGetHeight(cell.bounds));
+    popover.sourceView = chip;
+    popover.sourceRect = chip.bounds;
     popover.permittedArrowDirections = UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
     [self presentViewController:chooser animated:YES completion:nil];
 }
