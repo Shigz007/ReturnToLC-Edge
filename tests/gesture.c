@@ -186,6 +186,8 @@ int main(void) {
     assert(RTLCEffectiveIdle(92, 83) == 83);
     assert(RTLCIdleFraction(70) == 0 && RTLCIdleFraction(100) == 1);
     assert(fabs(RTLCIdleFraction(80) - 1.0 / 3) < 1e-6);
+    assert(RTLCIdleFraction(80.1) > RTLCIdleFraction(80));
+    assert(fabs(RTLCIdleFraction(80.25) - 10.25 / 30) < 1e-6);
     landscape();
     tapAndHold();
     settingsEntry();

@@ -130,6 +130,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @end
 
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
+@property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
+@property(nonatomic) float activeThumbPercent;
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
 @property(nonatomic) BOOL previewIdle;
@@ -192,9 +194,9 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (NSInteger)appearancePercent:(NSInteger)row {
     return row == 0 ? self.sizePercent : row == 1 ? self.activePercent : RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
 }
-- (void)configureIdleRange:(UISlider *)slider {
+- (void)configureIdleRange:(UISlider *)slider activePercent:(float)activePercent {
     if (!slider) return;
-    float max = RTLCIdleFraction((int)self.activePercent);
+    float max = RTLCIdleFraction(activePercent);
     if (@available(iOS 26.0, *)) {
         UISliderTrackConfiguration *track = slider.trackConfiguration;
         if (track && fabsf(track.maximumEnabledValue - max) > 0.0001f) {
@@ -210,8 +212,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     const NSInteger value = [self appearancePercent:row];
     UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
     UIButton *number = (UIButton *)[self.tableView viewWithTag:200 + row];
-    if (row == 2) [self configureIdleRange:slider];
-    float display = row == 2 ? RTLCIdleFraction((int)value) : value;
+    if (row == 2 && !self.followingActiveSlider) [self configureIdleRange:slider activePercent:self.activePercent];
+    float display = row == 2 ? RTLCIdleFraction(value) : value;
     if (sync && slider && fabsf(slider.value - display) > 0.0001f)
         [slider setValue:display animated:NO];
     NSString *formatted = RTLCPercent((int)value);
@@ -232,7 +234,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     else if (row == 1) self.activePercent = value;
     else self.idlePercent = value;
     [self updateAppearanceControls:row synchronizeSlider:snap];
-    if (row == 1 && prior != self.activePercent) [self updateAppearanceControls:2 synchronizeSlider:YES];
+    if (row == 1 && prior != self.activePercent) [self updateAppearanceControls:2 synchronizeSlider:!self.followingActiveSlider];
     if (prior != [self appearancePercent:row] || priorIdle != self.idlePercent || snap) [self commitSettings];
 }
 - (void)applySlider:(UISlider *)slider snap:(BOOL)snap {
@@ -245,10 +247,42 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     }
     [self setAppearanceRow:row percent:raw snap:snap];
 }
-- (void)dragAppearance:(UISlider *)slider { [self applySlider:slider snap:NO]; }
-- (void)finishAppearance:(UISlider *)slider { [self applySlider:slider snap:YES]; }
+- (void)previewLinkedIdleThumb:(float)activePercent {
+    self.activeThumbPercent = activePercent;
+    if (self.idlePreviewQueued) return;
+    self.idlePreviewQueued = YES;
+    __weak RTLCSettingsController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        RTLCSettingsController *panel = weakSelf;
+        panel.idlePreviewQueued = NO;
+        if (!panel.followingActiveSlider) return;
+        UISlider *idle = (UISlider *)[panel.tableView viewWithTag:102];
+        if (!idle) return;
+        float cap = panel.activeThumbPercent;
+        float position = RTLCIdleFraction(fmin(cap, panel.idlePercent));
+        [UIView performWithoutAnimation:^{
+            [panel configureIdleRange:idle activePercent:cap];
+            if (fabsf(idle.value - position) > 0.0001f) [idle setValue:position animated:NO];
+        }];
+    });
+}
+- (void)dragAppearance:(UISlider *)slider {
+    if (slider.tag == 101 && self.followingActiveSlider) [self previewLinkedIdleThumb:slider.value];
+    [self applySlider:slider snap:NO];
+}
+- (void)finishAppearance:(UISlider *)slider {
+    if (slider.tag == 101) self.followingActiveSlider = NO;
+    [self applySlider:slider snap:YES];
+    if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
+}
+- (void)cancelAppearance:(UISlider *)slider {
+    if (slider.tag != 101) return;
+    self.followingActiveSlider = NO;
+    [self updateAppearanceControls:2 synchronizeSlider:YES];
+}
 - (void)startAppearance:(UISlider *)slider {
     [self.view endEditing:YES];
+    self.followingActiveSlider = slider.tag == 101;
     self.previewIdle = slider.tag == 102;
     [self commitSettings];
 }
@@ -320,7 +354,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
         track.allowsTickValuesOnly = NO;
         slider.trackConfiguration = track;
     }
-    if (row == 2) [self configureIdleRange:slider];
+    if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
     slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
     slider.accessibilityLabel = name;
     slider.accessibilityValue = value;
@@ -328,6 +362,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     [slider addTarget:self action:@selector(dragAppearance:) forControlEvents:UIControlEventValueChanged];
     [slider addTarget:self action:@selector(finishAppearance:)
      forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [slider addTarget:self action:@selector(cancelAppearance:) forControlEvents:UIControlEventTouchCancel];
 
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[label, number]];
     header.alignment = UIStackViewAlignmentCenter;
