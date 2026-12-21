@@ -1117,11 +1117,11 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == RTLCNoticeSection) {
-        content.text = RTLCText(@"当前使用全局设置，改动的项目会更新到当前 App 的独立设置并同步到全局。",
-            @"Global settings are active. Only the items you change will update this app's per-app settings and sync globally.",
-            @"目前使用全域設定，變動的項目會更新至目前 App 的獨立設定並同步至全域。",
-            @"グローバル設定が有効です。変更した項目のみこの App の個別設定に反映され、グローバルにも同期されます。",
-            @"전역 설정을 사용 중입니다. 변경한 항목만 이 앱의 개별 설정에 반영되고 전역 설정에도 동기화됩니다.");
+        content.text = RTLCText(@"当前使用全局设置，修改会更新当前 App 的独立设置并同步到全局。",
+            @"Global settings are active. Changes update this app's per-app settings and sync globally.",
+            @"目前使用全域設定，修改會更新目前 App 的獨立設定並同步至全域。",
+            @"グローバル設定が有効です。変更するとこの App の個別設定が更新され、グローバルにも同期されます。",
+            @"전역 설정을 사용 중입니다. 변경하면 이 앱의 개별 설정이 업데이트되고 전역 설정에도 동기화됩니다.");
         content.textProperties.color = UIColor.secondaryLabelColor;
         content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
         content.textProperties.numberOfLines = 0;
