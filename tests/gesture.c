@@ -173,6 +173,13 @@ int main(void) {
     closeTo(RTLCSizeHeight(2), 58);
     closeTo(RTLCSizeHitHeight(0), 76);
     closeTo(RTLCSizeHitHeight(4), 81.6);
+    assert(RTLCFinePercent(88.8, 70, 100, true) == 90);
+    assert(RTLCFinePercent(88.8, 70, 100, false) == 89);
+    assert(RTLCFinePercent(83, 70, 100, true) == 83);
+    assert(RTLCFinePercent(96, 70, 84, true) == 84);
+    assert(RTLCFinePercent(0, 70, 100, false) == 70);
+    closeTo(RTLCFineHitHeight(80), 76);
+    closeTo(RTLCFineHitHeight(120), 81.6);
     landscape();
     tapAndHold();
     settingsEntry();

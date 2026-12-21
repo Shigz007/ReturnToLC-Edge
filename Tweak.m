@@ -47,6 +47,9 @@ static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bu
 
 static NSString *const RTLCSizeKey = @"ReturnToLC.edge.sizeIndex";
 static NSString *const RTLCOpacityKey = @"ReturnToLC.edge.opacityIndex";
+static NSString *const RTLCSizePercentKey = @"ReturnToLC.edge.sizePercent";
+static NSString *const RTLCActivePercentKey = @"ReturnToLC.edge.activeOpacityPercent";
+static NSString *const RTLCIdlePercentKey = @"ReturnToLC.edge.idleOpacityPercent";
 static const CGFloat edgeGap = 3, hitWidth = 32;
 static NSString *RTLCText(NSString *zh, NSString *en) {
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"] ? zh : en;
@@ -126,12 +129,14 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 - (BOOL)canBecomeFirstResponder { return NO; }
 @end
 
-@interface RTLCSettingsController : UITableViewController
+@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
-@property(nonatomic) NSInteger sizeIndex, opacityIndex;
+@property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
+@property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
-@property(nonatomic, weak) UILabel *sizeLabel, *opacityLabel;
-@property(nonatomic, copy) void (^onChange)(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger opacity);
+@property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
+                                            NSInteger size, NSInteger active, NSInteger idle, BOOL previewIdle);
+@property(nonatomic, copy) void (^onDismiss)(void);
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 @end
 
@@ -142,14 +147,17 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeSettings)];
 }
-- (void)closeSettings { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)closeSettings { [self dismissViewControllerAnimated:YES completion:self.onDismiss]; }
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    if (self.onDismiss) self.onDismiss();
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section < 2 ? 2 : 1;
+    return section == 0 ? 3 : section == 1 ? 2 : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return RTLCText(@"屏幕上的侧键会即时预览。大小和不透明度默认都是 100%。",
-                                     @"Changes preview on the actual button. Size and opacity default to 100%.");
+    if (section == 0) return RTLCText(@"轻拖可精调，靠近刻度松手才吸附。点百分比可输入。静止不透明度不会高于活跃值。",
+                                     @"Drag to fine-tune or release near a tick to snap. Tap a percentage to type it. Idle opacity cannot exceed active opacity.");
     if (section == 1) return RTLCText(@"闲置 3 秒后部分收起。横屏避让会停靠到灵动岛对侧，回到竖屏时恢复原位。",
                                      @"Tucks in after 3 seconds. In landscape, it docks opposite the Dynamic Island and restores its saved position in portrait.");
     if (section == 3) return RTLCText(@"恢复外观和开关，不重置侧键位置。",
@@ -171,63 +179,120 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 }
 - (void)commitSettings {
     if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested,
-                                     self.sizeIndex, self.opacityIndex);
+                                     self.sizePercent, self.activePercent, self.idlePercent, self.previewIdle);
 }
-- (NSString *)appearanceName:(BOOL)size {
-    return size ? RTLCText(@"侧键大小", @"Button Size") : RTLCText(@"不透明度", @"Opacity");
+- (NSString *)appearanceName:(NSInteger)row {
+    if (row == 0) return RTLCText(@"侧键大小", @"Button Size");
+    if (row == 1) return RTLCText(@"活跃不透明度", @"Active Opacity");
+    return RTLCText(@"静止不透明度", @"Idle Opacity");
 }
-- (NSString *)appearanceValue:(BOOL)size index:(NSInteger)index {
-    return RTLCPercent(size ? RTLCSizePercent(index) : RTLCOpacityPercent(index));
+- (NSInteger)appearancePercent:(NSInteger)row {
+    return row == 0 ? self.sizePercent : row == 1 ? self.activePercent : self.idlePercent;
 }
-- (void)changeAppearance:(UIControl *)sender {
-    BOOL size = sender.tag == 0;
-    double raw = [sender isKindOfClass:UISlider.class] ? ((UISlider *)sender).value :
-        ((UISegmentedControl *)sender).selectedSegmentIndex;
-    NSInteger index = RTLCStep(raw, size ? RTLCSizeCount : RTLCOpacityCount,
-                                  size ? RTLCSizeDefault : RTLCOpacityDefault);
-    if (size) self.sizeIndex = index; else self.opacityIndex = index;
-    NSString *value = [self appearanceValue:size index:index];
-    UILabel *label = size ? self.sizeLabel : self.opacityLabel;
-    label.text = [NSString stringWithFormat:@"%@ · %@", [self appearanceName:size], value];
-    sender.accessibilityValue = value;
+- (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync {
+    const NSInteger value = [self appearancePercent:row];
+    UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
+    UIButton *button = (UIButton *)[self.tableView viewWithTag:200 + row];
+    if (sync && slider) [slider setValue:value animated:NO];
+    slider.accessibilityValue = button.accessibilityValue = RTLCPercent((int)value);
+    [button setTitle:RTLCPercent((int)value) forState:UIControlStateNormal];
+}
+- (void)setAppearanceRow:(NSInteger)row percent:(double)raw snap:(BOOL)snap {
+    NSInteger lower = row == 0 ? 80 : 70, upper = row == 0 ? 120 : 100;
+    NSInteger value = RTLCFinePercent(raw, (int)lower, (int)upper, snap);
+    self.previewIdle = row == 2;
+    NSInteger prior = [self appearancePercent:row], priorIdle = self.idlePercent;
+    if (row == 0) self.sizePercent = value;
+    else if (row == 1) {
+        self.activePercent = value;
+        self.idlePercent = MIN(self.idlePercent, value);
+    } else {
+        self.idlePercent = MIN(self.activePercent, value);
+    }
+    [self updateAppearanceControls:row synchronizeSlider:snap || (row == 2 && value > self.activePercent)];
+    if (row == 1 && priorIdle != self.idlePercent) [self updateAppearanceControls:2 synchronizeSlider:YES];
+    if (prior != [self appearancePercent:row] || priorIdle != self.idlePercent || snap) [self commitSettings];
+}
+- (void)dragAppearance:(UISlider *)slider {
+    [self setAppearanceRow:slider.tag - 100 percent:slider.value snap:NO];
+}
+- (void)finishAppearance:(UISlider *)slider {
+    [self setAppearanceRow:slider.tag - 100 percent:slider.value snap:YES];
+}
+- (void)startAppearance:(UISlider *)slider {
+    self.previewIdle = slider.tag == 102;
     [self commitSettings];
 }
-- (UITableViewCell *)appearanceCell:(BOOL)size {
+- (void)enterAppearance:(UIButton *)button {
+    NSInteger row = button.tag - 200, lo = row == 0 ? 80 : 70;
+    NSInteger hi = row == 0 ? 120 : row == 2 ? self.activePercent : 100;
+    NSString *message = [NSString stringWithFormat:RTLCText(@"输入 %ld–%ld 的整数百分比。", @"Enter a whole percentage from %ld to %ld."),
+                                                    (long)lo, (long)hi];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self appearanceName:row]
+                                      message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = [NSString stringWithFormat:@"%ld", (long)[self appearancePercent:row]];
+        field.accessibilityLabel = [self appearanceName:row];
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    __weak RTLCSettingsController *weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"应用", @"Apply") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *entry = weakAlert.textFields.firstObject.text;
+        if (!entry.length) return;
+        NSScanner *scanner = [NSScanner scannerWithString:entry];
+        NSInteger value = 0;
+        if (![scanner scanInteger:&value] || !scanner.isAtEnd) return;
+        RTLCSettingsController *panel = weakSelf;
+        [panel setAppearanceRow:row percent:value snap:NO];
+        [panel updateAppearanceControls:row synchronizeSlider:YES];
+        [panel commitSettings];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (UITableViewCell *)appearanceCell:(NSInteger)row {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    NSInteger count = size ? RTLCSizeCount : RTLCOpacityCount;
-    NSInteger index = size ? self.sizeIndex : self.opacityIndex;
-    NSString *name = [self appearanceName:size], *value = [self appearanceValue:size index:index];
+    NSString *name = [self appearanceName:row];
+    NSString *value = RTLCPercent((int)[self appearancePercent:row]);
     UILabel *label = [UILabel new];
     label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     label.adjustsFontForContentSizeCategory = YES;
     label.numberOfLines = 0;
-    label.text = [NSString stringWithFormat:@"%@ · %@", name, value];
-    if (size) self.sizeLabel = label; else self.opacityLabel = label;
-    UIControl *control;
+    label.text = name;
+
+    UIButton *number = [UIButton buttonWithType:UIButtonTypeSystem];
+    number.tag = 200 + row;
+    number.accessibilityLabel = [NSString stringWithFormat:RTLCText(@"输入%@", @"Enter %@"), name];
+    number.accessibilityValue = value;
+    [number setTitle:value forState:UIControlStateNormal];
+    [number setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [number addTarget:self action:@selector(enterAppearance:) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *caption = [[UIStackView alloc] initWithArrangedSubviews:@[label, number]];
+    caption.spacing = 8;
+    caption.alignment = UIStackViewAlignmentCenter;
+
+    UISlider *slider = [UISlider new];
+    slider.tag = 100 + row;
+    slider.minimumValue = row == 0 ? 80 : 70;
+    slider.maximumValue = row == 0 ? 120 : 100;
     if (@available(iOS 26.0, *)) {
-        UISlider *slider = [UISlider new];
-        slider.minimumValue = 0;
-        slider.maximumValue = count - 1;
-        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:count];
-        track.allowsTickValuesOnly = YES;
+        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0 ? 5 : 4];
+        track.allowsTickValuesOnly = NO;
         slider.trackConfiguration = track;
-        slider.value = index;
-        control = slider;
-    } else {
-        NSMutableArray<NSString *> *titles = [NSMutableArray array];
-        for (NSInteger i = 0; i < count; ++i) [titles addObject:[self appearanceValue:size index:i]];
-        UISegmentedControl *segments = [[UISegmentedControl alloc] initWithItems:titles];
-        segments.selectedSegmentIndex = index;
-        control = segments;
     }
-    control.tag = size ? 0 : 1;
-    control.accessibilityLabel = name;
-    control.accessibilityValue = value;
-    [control addTarget:self action:@selector(changeAppearance:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label, control]];
+    slider.value = [self appearancePercent:row];
+    slider.accessibilityLabel = name;
+    slider.accessibilityValue = value;
+    [slider addTarget:self action:@selector(startAppearance:) forControlEvents:UIControlEventTouchDown];
+    [slider addTarget:self action:@selector(dragAppearance:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(finishAppearance:)
+     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[caption, slider]];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 8;
+    stack.spacing = 6;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [cell.contentView addSubview:stack];
     UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
@@ -240,7 +305,7 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     return cell;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section == 0) return [self appearanceCell:path.row == 0];
+    if (path.section == 0) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == 3) {
@@ -279,8 +344,8 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     if (path.section != 3) return;
     self.idleRetraction = self.islandAvoidance = YES;
     self.captureRequested = NO;
-    self.sizeIndex = RTLCSizeDefault;
-    self.opacityIndex = RTLCOpacityDefault;
+    self.sizePercent = self.activePercent = self.idlePercent = 100;
+    self.previewIdle = NO;
     [self commitSettings];
     [tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]
              withRowAnimation:UITableViewRowAnimationNone];
@@ -304,7 +369,8 @@ static char RTLCGeometryContext;
 @property(nonatomic, weak) UINavigationController *settingsPanel;
 @property(nonatomic) BOOL captureRequested;
 @property(nonatomic) BOOL captureAttempted;
-@property(nonatomic) NSInteger sizeIndex, opacityIndex;
+@property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
+@property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
 @property(nonatomic) CGFloat originalShadowOpacity;
 @property(nonatomic, strong) RTLCCaptureField *captureField;
@@ -357,17 +423,23 @@ static char RTLCGeometryContext;
     _islandAvoidance = [defaults objectForKey:RTLCIslandKey] ? [defaults boolForKey:RTLCIslandKey] : YES;
     _captureRequested = [defaults boolForKey:RTLCCaptureKey];
     NSNumber *size = [defaults objectForKey:RTLCSizeKey], *opacity = [defaults objectForKey:RTLCOpacityKey];
-    _sizeIndex = [size isKindOfClass:NSNumber.class] ? RTLCStep(size.doubleValue, RTLCSizeCount, RTLCSizeDefault) : RTLCSizeDefault;
-    _opacityIndex = [opacity isKindOfClass:NSNumber.class] ? RTLCStep(opacity.doubleValue, RTLCOpacityCount, RTLCOpacityDefault) : RTLCOpacityDefault;
+    NSInteger previousSize = [size isKindOfClass:NSNumber.class] ? RTLCSizePercent(size.doubleValue) : 100;
+    NSInteger previousOpacity = [opacity isKindOfClass:NSNumber.class] ? RTLCOpacityPercent(opacity.doubleValue) : 100;
+    _sizePercent = [defaults objectForKey:RTLCSizePercentKey] ?
+        RTLCFinePercent([defaults doubleForKey:RTLCSizePercentKey], 80, 120, false) : previousSize;
+    _activePercent = [defaults objectForKey:RTLCActivePercentKey] ?
+        RTLCFinePercent([defaults doubleForKey:RTLCActivePercentKey], 70, 100, false) : previousOpacity;
+    _idlePercent = [defaults objectForKey:RTLCIdlePercentKey] ?
+        RTLCFinePercent([defaults doubleForKey:RTLCIdlePercentKey], 70, (int)_activePercent, false) : _activePercent;
 
-    _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCSizeWidth(_sizeIndex), RTLCSizeHeight(_sizeIndex))];
-    _carrier.alpha = RTLCOpacityPercent(_opacityIndex) / 100.0;
+    _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
+    _carrier.alpha = _activePercent / 100.0;
     if (!RTLCUsesGlassShadowStyling()) {
         _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
         _carrier.layer.shadowRadius = 2.5;
         _carrier.layer.shadowOpacity = 0.22;
         _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
-                                                                cornerRadius:RTLCSizeWidth(self.sizeIndex) / 2].CGPath;
+                                                                cornerRadius:RTLCFineSizeWidth(self.sizePercent) / 2].CGPath;
     }
     _originalShadowOpacity = _carrier.layer.shadowOpacity;
     [self addSubview:_carrier];
@@ -380,7 +452,7 @@ static char RTLCGeometryContext;
     } else {
         _glass = [[UIVisualEffectView alloc] initWithEffect:
                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
-        _glass.layer.cornerRadius = RTLCSizeWidth(self.sizeIndex) / 2;
+        _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
         _glass.clipsToBounds = YES;
     }
     _glass.frame = _carrier.bounds;
@@ -396,7 +468,7 @@ static char RTLCGeometryContext;
     // Fade only the contour. Preserve the glass backdrop during idle retraction.
     _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
     _edgeHighlight.userInteractionEnabled = NO;
-    _edgeHighlight.layer.cornerRadius = RTLCSizeWidth(self.sizeIndex) / 2;
+    _edgeHighlight.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
     _edgeHighlight.layer.borderWidth = 0.5;
     _edgeHighlight.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.26].CGColor;
     [_glass.contentView addSubview:_edgeHighlight];
@@ -563,7 +635,7 @@ static char RTLCGeometryContext;
     return RTLCVisibleDockLeading(self.leading, self.blockedDockSide);
 }
 - (void)resizeButton {
-    CGFloat width = RTLCSizeWidth(self.sizeIndex), height = RTLCSizeHeight(self.sizeIndex);
+    CGFloat width = RTLCFineSizeWidth(self.sizePercent), height = RTLCFineSizeHeight(self.sizePercent);
     CGRect bounds = CGRectMake(0, 0, width, height);
     [UIView performWithoutAnimation:^{
         self.carrier.bounds = bounds;
@@ -591,14 +663,14 @@ static char RTLCGeometryContext;
         // the physical top of the display instead of guessing from device tilt.
         int camera = [self landscapeCameraSide];
         RTLCInsets margins = {insets.top, insets.left, insets.bottom, insets.right};
-        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), RTLCSizeHitHeight(self.sizeIndex), camera);
+        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), RTLCFineHitHeight(self.sizePercent), camera);
         margins.left -= RTLCIslandShift(insets.left, camera, true);
         margins.right -= RTLCIslandShift(insets.right, camera, false);
         insets = UIEdgeInsetsMake(margins.top, margins.left, margins.bottom, margins.right);
     }
     CGRect area = UIEdgeInsetsInsetRect(bounds, insets);
-    CGFloat insetX = MIN(edgeGap + RTLCSizeWidth(self.sizeIndex) / 2, MAX(0, area.size.width / 2));
-    CGFloat insetY = MIN(RTLCSizeHitHeight(self.sizeIndex) / 2, MAX(0, area.size.height / 2));
+    CGFloat insetX = MIN(edgeGap + RTLCFineSizeWidth(self.sizePercent) / 2, MAX(0, area.size.width / 2));
+    CGFloat insetY = MIN(RTLCFineHitHeight(self.sizePercent) / 2, MAX(0, area.size.height / 2));
     return CGRectInset(area, insetX, insetY);
 }
 - (CGRect)movementAreaForSafeArea:(CGRect)safe {
@@ -607,7 +679,7 @@ static char RTLCGeometryContext;
     if (height <= CGRectGetWidth(bounds) || CGRectIsEmpty(safe)) return safe;
 
     // Landscape already accounts for the same band in RTLCLandscapeInsets.
-    CGFloat halfHit = RTLCSizeHitHeight(self.sizeIndex) / 2;
+    CGFloat halfHit = RTLCFineHitHeight(self.sizePercent) / 2;
     CGFloat lo = MAX(CGRectGetMinY(safe), CGRectGetMinY(bounds) + 0.08 * height + halfHit);
     CGFloat hi = MIN(CGRectGetMaxY(safe), CGRectGetMinY(bounds) + 0.89 * height - halfHit);
     if (lo > hi) return safe;
@@ -741,8 +813,8 @@ static char RTLCGeometryContext;
     [self setNeedsLayout];
 }
 - (CGRect)targetAround:(CGPoint)center {
-    CGFloat offset = [self visibleDockLeading] ? edgeGap + RTLCSizeWidth(self.sizeIndex) / 2 : hitWidth - edgeGap - RTLCSizeWidth(self.sizeIndex) / 2;
-    return CGRectMake(center.x - offset, center.y - RTLCSizeHitHeight(self.sizeIndex) / 2, hitWidth, RTLCSizeHitHeight(self.sizeIndex));
+    CGFloat offset = [self visibleDockLeading] ? edgeGap + RTLCFineSizeWidth(self.sizePercent) / 2 : hitWidth - edgeGap - RTLCFineSizeWidth(self.sizePercent) / 2;
+    return CGRectMake(center.x - offset, center.y - RTLCFineHitHeight(self.sizePercent) / 2, hitWidth, RTLCFineHitHeight(self.sizePercent));
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (self.failureAlert || self.settingsPanel || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
@@ -766,19 +838,24 @@ static char RTLCGeometryContext;
 - (void)wake {
     if (self.suspended || !self.window) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rest) object:nil];
-    [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:^{
+    CGFloat opacity = (self.settingsPanel && self.previewIdle ? self.idlePercent : self.activePercent) / 100.0;
+    [UIView animateWithDuration:self.settingsPanel ? 0 : 0.15 delay:0 options:animationOptions animations:^{
         if (!self.tracking) self.carrier.transform = CGAffineTransformIdentity;
+        self.carrier.alpha = opacity;
         self.edgeHighlight.alpha = 1;
     } completion:nil];
-    if (!self.tracking && self.idleRetraction) [self performSelector:@selector(rest) withObject:nil afterDelay:3];
+    if (!self.tracking && !self.settingsPanel && (self.idleRetraction || self.idlePercent < self.activePercent))
+        [self performSelector:@selector(rest) withObject:nil afterDelay:3];
 }
 - (void)rest {
-    if (!self.idleRetraction || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
+    if (self.settingsPanel || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
     BOOL leading = [self visibleDockLeading];
     CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
     BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], leading) > 0;
     [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:^{
+        self.carrier.alpha = self.idlePercent / 100.0;
+        if (!self.idleRetraction) return;
         self.edgeHighlight.alpha = island ? 0.06 : 0.15;
         // Transform only the visual layer. The center and hit rectangle stay put.
         if (!UIAccessibilityIsReduceMotionEnabled()) {
@@ -937,34 +1014,45 @@ static char RTLCGeometryContext;
     panel.idleRetraction = self.idleRetraction;
     panel.islandAvoidance = self.islandAvoidance;
     panel.captureRequested = self.captureRequested;
-    panel.sizeIndex = self.sizeIndex;
-    panel.opacityIndex = self.opacityIndex;
+    panel.sizePercent = self.sizePercent;
+    panel.activePercent = self.activePercent;
+    panel.idlePercent = self.idlePercent;
     panel.captureStatus = self.captureStatus;
     __weak RTLCEdgeOverlay *weakOverlay = self;
-    panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger opacity) {
+    panel.onDismiss = ^{
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        overlay.settingsPanel = nil;
+        overlay.previewIdle = NO;
+        [overlay wake];
+    };
+    panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger active, NSInteger resting, BOOL previewIdle) {
         RTLCEdgeOverlay *overlay = weakOverlay;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         [defaults setBool:idle forKey:RTLCIdleKey];
         [defaults setBool:island forKey:RTLCIslandKey];
+        if (overlay.islandAvoidance != island) [overlay setNeedsLayout];
         overlay.idleRetraction = idle;
         overlay.islandAvoidance = island;
-        if (size != overlay.sizeIndex) {
-            overlay.sizeIndex = size;
-            [defaults setInteger:size forKey:RTLCSizeKey];
+        if (size != overlay.sizePercent) {
+            overlay.sizePercent = size;
+            [defaults setInteger:size forKey:RTLCSizePercentKey];
             [overlay resizeButton];
         }
-        if (opacity != overlay.opacityIndex) {
-            overlay.opacityIndex = opacity;
-            [defaults setInteger:opacity forKey:RTLCOpacityKey];
-            overlay.carrier.alpha = RTLCOpacityPercent(opacity) / 100.0;
+        if (active != overlay.activePercent) {
+            overlay.activePercent = active;
+            [defaults setInteger:active forKey:RTLCActivePercentKey];
         }
+        if (resting != overlay.idlePercent) {
+            overlay.idlePercent = resting;
+            [defaults setInteger:resting forKey:RTLCIdlePercentKey];
+        }
+        overlay.previewIdle = previewIdle;
         if (capture != overlay.captureRequested) {
             [defaults setBool:capture forKey:RTLCCaptureKey];
             overlay.captureRequested = capture;
             overlay.captureAttempted = NO;
             [overlay refreshCaptureLayer];
         }
-        [overlay setNeedsLayout];
         [overlay layoutIfNeeded];
         [overlay wake];
     };
@@ -973,7 +1061,9 @@ static char RTLCGeometryContext;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
                                                   [UISheetPresentationControllerDetent largeDetent]];
     nav.sheetPresentationController.prefersGrabberVisible = YES;
+    nav.presentationController.delegate = panel;
     self.settingsPanel = nav;
+    [self wake];
     [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
     return YES;
 }
