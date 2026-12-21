@@ -10,8 +10,10 @@ if (( ${sdk_version%%.*} < 26 )); then
 fi
 xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror tests/gesture.c -o out/test-gesture
 out/test-gesture
+optimization="${RTLC_SIZE_OPT:--Os}"
+case "$optimization" in -Os|-Oz) ;; *) echo "Unsupported optimization flag" >&2; exit 1;; esac
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$sdk" -miphoneos-version-min=15.0 \
-    -fobjc-arc -fblocks -Os -fvisibility=hidden -Wall -Wextra -Werror -Wno-unused-parameter \
+    -fobjc-arc -fblocks "$optimization" -fvisibility=hidden -Wall -Wextra -Werror -Wno-unused-parameter \
     -DRTLC_WINDOW_FALLBACK="${RTLC_WINDOW_FALLBACK:-1}" -dynamiclib Tweak.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
     -Wl,-dead_strip,-no_implicit_dylibs,-install_name,@rpath/ReturnToLC.dylib \
     -current_version 0.5.0 -compatibility_version 0.2.0 -o out/ReturnToLC.dylib
