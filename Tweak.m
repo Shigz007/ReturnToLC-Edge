@@ -1760,7 +1760,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL observingDevice;
 @property(nonatomic) NSUInteger geometryGeneration;
 @property(nonatomic, strong) UIView *carrier;
-@property(nonatomic, strong) CALayer *shadowLayer, *shadowClipLayer;
+@property(nonatomic, strong) CALayer *shadowLayer;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic) BOOL usesNativeGlass;
 @property(nonatomic, strong) CAShapeLayer *edgeHighlight;
@@ -1960,11 +1960,9 @@ static char RTLCGeometryContext;
         _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
         _glass.clipsToBounds = YES;
     }
-    // Native Liquid Glass provides its own optics and never receives a
-    // supplemental shadow. Keep the hollow shadow only for traditional blur.
+    // Native Liquid Glass provides its own optics. Only traditional blur
+    // receives the ordinary, unmasked supplemental shadow.
     if (!_usesNativeGlass) {
-        _shadowClipLayer = [CALayer layer];
-        _shadowClipLayer.mask = [CAShapeLayer layer];
         _shadowLayer = [CALayer layer];
         _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
         _shadowLayer.shadowRadius = 2.5;
@@ -1973,8 +1971,7 @@ static char RTLCGeometryContext;
         _shadowLayer.shouldRasterize = YES;
         _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
         _originalShadowOpacity = _shadowLayer.shadowOpacity;
-        [_shadowClipLayer addSublayer:_shadowLayer];
-        [_carrier.layer insertSublayer:_shadowClipLayer atIndex:0];
+        [_carrier.layer insertSublayer:_shadowLayer atIndex:0];
         [self updateShadowGeometry];
     }
     _glass.frame = _carrier.bounds;
@@ -2044,31 +2041,16 @@ static char RTLCGeometryContext;
 - (void)accessibilityChanged:(NSNotification *)note {
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
 }
-// Clip the supplemental shadow to the exterior of the capsule only.
+// Match the ordinary shadow to the capsule. No cutout mask or second
+// clipping layer, so the shape stays attached through presses and resizing.
 - (void)updateShadowGeometry {
-    if (!self.shadowLayer || !self.shadowClipLayer) return;
+    if (!self.shadowLayer) return;
     CGRect bounds = self.carrier.bounds;
-    const CGFloat padding = 16;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.shadowClipLayer.frame = CGRectInset(bounds, -padding, -padding);
-    CGRect outer = self.shadowClipLayer.bounds;
-    CGRect silhouette = CGRectInset(outer, padding, padding);
-    // The shadow path follows the material's silhouette, but the cutout
-    // extends one point outside it to avoid any dark antialiasing fringe
-    // showing through the translucent face during press and stretch.
-    CGRect hole = CGRectInset(silhouette, -1.0, -1.0);
-    UIBezierPath *ring = [UIBezierPath bezierPathWithRect:outer];
-    [ring appendPath:[UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:CGRectGetWidth(hole) / 2]];
-    CAShapeLayer *mask = (CAShapeLayer *)self.shadowClipLayer.mask;
-    mask.frame = outer;
-    mask.fillRule = kCAFillRuleEvenOdd;
-    mask.fillColor = UIColor.whiteColor.CGColor;
-    mask.path = ring.CGPath;
-
-    self.shadowLayer.frame = silhouette;
+    self.shadowLayer.frame = bounds;
     self.shadowLayer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.shadowLayer.bounds
-                                                            cornerRadius:CGRectGetWidth(silhouette) / 2].CGPath;
+                                                            cornerRadius:CGRectGetWidth(bounds) / 2].CGPath;
     [CATransaction commit];
 }
 // Keep the supplemental shadow pointing inward as the carrier crosses the screen.
@@ -2079,8 +2061,8 @@ static char RTLCGeometryContext;
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
     CGFloat offset = span > 0 ? bounded((mid - center.x) / span, -1, 1) : 0;
-    CGPoint shadow = CGPointMake(CGRectGetMidX(self.shadowClipLayer.bounds) + offset,
-                                  CGRectGetMidY(self.shadowClipLayer.bounds));
+    CGPoint shadow = CGPointMake(CGRectGetMidX(self.carrier.bounds) + offset,
+                                  CGRectGetMidY(self.carrier.bounds));
     if (!CGPointEqualToPoint(self.shadowLayer.position, shadow)) {
         // Shift the cached shadow rather than changing its rendered path or
         // offset. Both the glass and shadow inherit the carrier transform.
