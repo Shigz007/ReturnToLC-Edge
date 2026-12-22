@@ -394,6 +394,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic, copy) void (^onDismiss)(void);
 @property(nonatomic) BOOL closingRequested, observingInteractiveDismissal;
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
+- (void)closeSettings;
 - (void)refreshTimingRows;
 - (void)openTimingPicker:(UIButton *)chip;
 - (void)refreshBehaviorFooter;
@@ -1519,7 +1520,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
 @property(nonatomic) BOOL islandAvoidance;
 @property(nonatomic, weak) UINavigationController *settingsPanel;
-@property(nonatomic) BOOL settingsClosing, closingTapTracking, returnAfterSettings;
+@property(nonatomic) BOOL settingsClosing, closingTapTracking, returnAfterSettings, settingsTouchTracking;
 @property(nonatomic) NSUInteger settingsGeneration;
 @property(nonatomic) BOOL captureRequested;
 @property(nonatomic) BOOL captureAttempted;
@@ -1740,6 +1741,7 @@ static char RTLCGeometryContext;
     [self clearPendingTap];
     self.returnAfterSettings = NO;
     self.closingTapTracking = NO;
+    self.settingsTouchTracking = NO;
     self.tracking = NO;
     self.holdFired = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
@@ -2041,9 +2043,13 @@ static char RTLCGeometryContext;
     CGFloat offset = [self visibleDockLeading] ? edgeGap + RTLCFineSizeWidth(self.sizePercent) / 2 : hitWidth - edgeGap - RTLCFineSizeWidth(self.sizePercent) / 2;
     return CGRectMake(center.x - offset, center.y - RTLCFineHitHeight(self.sizePercent) / 2, hitWidth, RTLCFineHitHeight(self.sizePercent));
 }
+- (BOOL)settingsHasActiveSubpanel {
+    UINavigationController *nav = self.settingsPanel;
+    return nav && (nav.presentedViewController || nav.topViewController.presentedViewController);
+}
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (self.failureAlert || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
-    if (self.settingsPanel && (!self.settingsClosing || self.returnAfterSettings)) return nil;
+    if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return nil;
     CALayer *presentation = self.carrier.layer.presentationLayer;
     CGPoint center = presentation ? presentation.position : self.carrier.center;
     if (!CGRectContainsPoint([self targetAround:center], point)) return nil;
@@ -2062,7 +2068,7 @@ static char RTLCGeometryContext;
             @"활성화하면 돌아갑니다. 손쉬운 사용 동작으로 사이드 버튼 설정을 열 수 있습니다.");
 }
 - (BOOL)accessibilityActivate {
-    if (self.settingsPanel) return NO;
+    if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return NO;
     [self returnToLC];
     return YES;
 }
@@ -2213,8 +2219,8 @@ static char RTLCGeometryContext;
 - (void)onTouch:(RTLCEdgeTouch *)touch {
     if (self.suspended || !self.window) return;
     RTLCGesture g = touch.input;
-    if (touch.state == UIGestureRecognizerStateBegan && self.settingsPanel) {
-        if (!self.settingsClosing || self.returnAfterSettings) return;
+    if (touch.state == UIGestureRecognizerStateBegan && self.settingsPanel && self.settingsClosing) {
+        if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
         self.closingTapTracking = YES;
         CALayer *shown = self.carrier.layer.presentationLayer;
         self.startCenter = shown ? shown.position : self.carrier.center;
@@ -2237,7 +2243,9 @@ static char RTLCGeometryContext;
         return;
     }
     if (touch.state == UIGestureRecognizerStateBegan) {
-        BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
+        if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
+        self.settingsTouchTracking = self.settingsPanel != nil;
+        BOOL second = !self.settingsTouchTracking && RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
         g.settingsDuration = self.settingsHold / 100.0;
         g.holdDuration = self.dragHold / 100.0;
         touch.input = g;
@@ -2249,7 +2257,7 @@ static char RTLCGeometryContext;
         [self.tapFeedback prepare];
         [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:g.holdDuration
                       inModes:@[NSRunLoopCommonModes]];
-        if (!self.doubleTapSettings) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration
+        if (!self.doubleTapSettings && !self.settingsTouchTracking) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration
                       inModes:@[NSRunLoopCommonModes]];
         CALayer *shown = self.carrier.layer.presentationLayer;
         if (shown) {
@@ -2286,9 +2294,11 @@ static char RTLCGeometryContext;
     }
     [self settleWithVelocity:v];
     BOOL second = self.completingSettingsDoubleTap;
+    BOOL beganInSettings = self.settingsTouchTracking;
+    self.settingsTouchTracking = NO;
     self.completingSettingsDoubleTap = NO;
     if (action == RTLCReleaseActivate) {
-        if (!self.doubleTapSettings) [self returnToLC];
+        if (beganInSettings || self.settingsPanel || !self.doubleTapSettings) [self returnToLC];
         else if (second) [self openSettingsWithFeedback:YES];
         else {
             [self.settingsFeedback prepare];
@@ -2297,7 +2307,7 @@ static char RTLCGeometryContext;
             [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:interval
                           inModes:@[NSRunLoopCommonModes]];
         }
-    } else if (action == RTLCReleaseSettings && !self.doubleTapSettings) {
+    } else if (action == RTLCReleaseSettings && !beganInSettings && !self.settingsPanel && !self.doubleTapSettings) {
         [self openSettings];
     }
 }
@@ -2485,8 +2495,20 @@ static char RTLCGeometryContext;
 - (void)returnToLCWithFeedback:(BOOL)feedback {
     [self clearPendingTap];
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (self.suspended || self.opening || self.failureAlert || self.settingsPanel || now < self.nextOpenTime ||
+    if (self.suspended || self.opening || self.failureAlert || now < self.nextOpenTime ||
         !self.window || !RTLCIsGuestApp()) return;
+    if (self.settingsPanel) {
+        if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
+        // The visible key is live during settings. Close the sheet first and then
+        // dispatch exactly one return; feedback belongs to the initiating tap.
+        self.returnAfterSettings = YES;
+        if (feedback) [self.tapFeedback impactOccurred];
+        if (!self.settingsClosing) {
+            RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
+            [panel closeSettings];
+        }
+        return;
+    }
     self.opening = YES;
     NSUInteger request = ++self.requestID;
     __weak RTLCEdgeOverlay *weakOverlay = self;
