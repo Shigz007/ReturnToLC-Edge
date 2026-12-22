@@ -40,13 +40,15 @@ int main(void) {
         check(!RTLCSharedEnabled(RTLCSharedRead(url)), "off by default");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
             state[@"lastEditor"] = @"legacy";
-            return RTLCSharedSetEnabled(state, YES, appA);
+            return RTLCSharedSetEnabled(state, YES);
         }), "enable from App A");
         NSDictionary *shared = RTLCSharedRead(url);
         check(RTLCSharedApplies(shared, @"A") && RTLCSharedApplies(shared, @"B"), "both apps follow global");
-        check([shared[RTLCSharedProfileKey] isEqual:appA], "seed copies chosen appearance and position");
+        check(RTLCSharedHasProfile(shared) && [shared[RTLCSharedProfileKey] isEqual:@{}], "first enable uses defaults, not A local values");
+        check([[localA persistentDomainForName:suiteA] isEqual:appA] && [[localB persistentDomainForName:suiteB] isEqual:appB], "first enable preserves both local profiles");
         check(!shared[@"lastEditor"], "obsolete editor marker cleared");
 
+        check(RTLCWriteEffectivePatch(url, @"A", YES, localA, @{@"size": @90}), "edit shared size from A");
         check(RTLCWriteEffectivePatch(url, @"B", YES, localB, @{@"position": @0.4}), "edit shared position from B");
         shared = RTLCSharedRead(url);
         check([shared[RTLCSharedProfileKey] isEqual:@{@"size": @90, @"position": @0.4}], "patch keeps unrelated shared fields");
@@ -72,7 +74,7 @@ int main(void) {
         check([RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:shared[RTLCSharedProfileKey]], "excluded reset leaves global unchanged");
 
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, NO, @{});
+            return RTLCSharedSetEnabled(state, NO);
         }), "disable");
         shared = RTLCSharedRead(url);
         check(!RTLCSharedApplies(shared, @"A") && !RTLCSharedApplies(shared, @"B"), "global off selects local");
@@ -81,7 +83,7 @@ int main(void) {
         NSDictionary *seedB = [localB persistentDomainForName:suiteB];
         NSDictionary *savedGlobal = shared[RTLCSharedProfileKey];
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, YES, seedB);
+            return RTLCSharedSetEnabled(state, YES);
         }), "enable again");
         shared = RTLCSharedRead(url);
         check([shared[RTLCSharedProfileKey] isEqual:savedGlobal] && RTLCSharedExcluded(shared, @"B"), "resume previous global; preserve exclusions");
@@ -107,7 +109,7 @@ int main(void) {
         check([[localB persistentDomainForName:suiteB] isEqual:seedB] &&
             [RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:seedB], "copy to A does not affect B or global");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, NO, @{});
+            return RTLCSharedSetEnabled(state, NO);
         }), "disable again");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
             return RTLCSharedReplaceFromLocal(state, @"A", @{});
@@ -116,10 +118,16 @@ int main(void) {
         check(!RTLCSharedEnabled(shared) && RTLCSharedHasProfile(shared) &&
             [shared[RTLCSharedProfileKey] isEqual:@{}], "manual sync does not enable global and preserves empty profile");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, YES, appA);
+            return RTLCSharedSetEnabled(state, YES);
         }), "resume manually synced empty profile");
         check([RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:@{}], "empty profile is not treated as unsaved");
 
+        NSMutableDictionary *fresh = [NSMutableDictionary dictionary];
+        check(RTLCSharedReplaceFromLocal(fresh, @"A", appA), "explicit sync before first enable");
+        check(!RTLCSharedEnabled(fresh), "sync does not enable global");
+        check(RTLCSharedSetEnabled(fresh, YES) && [fresh[RTLCSharedProfileKey] isEqual:appA], "first enable uses explicitly synced profile if present");
+        [fresh removeAllObjects];
+        check(RTLCSharedSetEnabled(fresh, YES) && [fresh[RTLCSharedProfileKey] isEqual:@{}], "first enable after full reset returns to defaults");
         [localA removePersistentDomainForName:suiteA];
         [localB removePersistentDomainForName:suiteB];
         check([NSFileManager.defaultManager removeItemAtURL:directory error:NULL], "remove fixture");

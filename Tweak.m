@@ -503,11 +503,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"目前 LiveContainer 環境不支援跨 App 全域設定。",
             @"この LiveContainer 環境では App 間のグローバル設定に対応していません。",
             @"현재 LiveContainer 환경에서는 앱 간 전역 설정을 지원하지 않습니다.");
-        NSString *base = RTLCText(@"首次开启时，若尚无全局设置，将当前 App 的设置和位置作为全局设置。使用全局设置时，改动会同步至所有未排除的 App，不影响各 App 的独立设置。关闭后，各 App 使用各自的独立设置；再次开启时，继续使用上次的全局设置。",
-            @"When first enabled, if no global settings have been saved, this app's settings and position become the global settings. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app uses its own individual settings. Re-enabling resumes the last global settings.",
-            @"首次開啟時，若尚無全域設定，將目前 App 的設定與位置作為全域設定。使用全域設定時，變動會同步至所有未排除的 App，不影響各 App 的獨立設定。關閉後，各 App 使用各自的獨立設定；再次開啟時，繼續使用上次的全域設定。",
-            @"初めてオンにするとき、グローバル設定がまだ保存されていなければ、この App の設定と位置がグローバル設定になります。グローバル設定への変更は除外されていないすべての App に適用され、各 App の個別設定には影響しません。オフにすると各 App は個別設定を使用し、再びオンにすると前回のグローバル設定を使用します。",
-            @"처음 켤 때 저장된 전역 설정이 없으면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 각 앱의 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 개별 설정을 사용하고 다시 켜면 이전 전역 설정을 사용합니다.");
+        NSString *base = RTLCText(@"首次开启时，若尚无全局设置，将使用默认配置。使用全局设置时，改动会同步至所有未排除的 App，不影响各 App 的独立设置。关闭后，各 App 使用各自的独立设置；再次开启时，继续使用上次的全局设置。",
+            @"When first enabled, if no global settings have been saved, the default settings are used. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app uses its own individual settings. Re-enabling resumes the last global settings.",
+            @"首次開啟時，若尚無全域設定，將使用預設設定。使用全域設定時，變動會同步至所有未排除的 App，不影響各 App 的獨立設定。關閉後，各 App 使用各自的獨立設定；再次開啟時，繼續使用上次的全域設定。",
+            @"初めてオンにするとき、グローバル設定がまだ保存されていなければ、初期設定を使用します。グローバル設定への変更は除外されていないすべての App に適用され、各 App の個別設定には影響しません。オフにすると各 App は個別設定を使用し、再びオンにすると前回のグローバル設定を使用します。",
+            @"처음 켤 때 저장된 전역 설정이 없으면 기본 설정을 사용합니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 각 앱의 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 개별 설정을 사용하고 다시 켜면 이전 전역 설정을 사용합니다.");
         if (!self.sharingEnabled) return base;
         NSString *exclusion = RTLCText(@"开启「排除此 App」后，当前 App 使用独立设置，不影响其他 App；取消排除后会重新使用全局设置。",
             @"Turning on \"Exclude This App\" lets this app use its own per-app settings without affecting other apps. Turning it off resumes using global settings.",
@@ -1604,16 +1604,6 @@ static char RTLCGeometryContext;
     [self wake];
     return state;
 }
-- (NSDictionary *)currentProfileSnapshot {
-    NSMutableDictionary *profile = [@{RTLCSideKey: @(self.leading),
-        RTLCIdleKey: @(self.idleRetraction), RTLCIslandKey: @(self.islandAvoidance), RTLCCaptureKey: @(self.captureRequested),
-        RTLCSettingsGestureKey: @(self.doubleTapSettings), RTLCIdleDelayKey: @(self.idleDelay),
-        RTLCSettingsHoldKey: @(self.settingsHold), RTLCSettingsDoubleKey: @(self.settingsDouble),
-        RTLCDragHoldKey: @(self.dragHold), RTLCIdleDepthKey: @(self.idleDepth),
-        RTLCSizePercentKey: @(self.sizePercent), RTLCActivePercentKey: @(self.activePercent), RTLCIdlePercentKey: @(self.idlePercent)} mutableCopy];
-    if (!self.usesDefaultDockHeight) profile[self.legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey] = @(self.fraction);
-    return profile;
-}
 - (void)persistProfilePatch:(NSDictionary *)patch {
     RTLCWriteEffectivePatch(self.sharedProfileURL, self.sharedAppID, self.usingSharedProfile,
                             NSUserDefaults.standardUserDefaults, patch);
@@ -2381,9 +2371,8 @@ static char RTLCGeometryContext;
         RTLCEdgeOverlay *overlay = weakOverlay;
         RTLCSettingsController *settings = weakPanel;
         if (!overlay || !settings) return NO;
-        NSDictionary *seed = [overlay currentProfileSnapshot];
         BOOL saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled, seed);
+            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled);
             return RTLCSharedSetExcluded(shared, overlay.sharedAppID, enabled);
         });
         if (!saved) return NO;

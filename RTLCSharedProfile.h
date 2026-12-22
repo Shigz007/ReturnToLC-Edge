@@ -51,8 +51,8 @@ static BOOL RTLCSharedWrite(NSURL *url, BOOL (^edit)(NSMutableDictionary *state)
     return wrote;
 }
 
-static BOOL RTLCSharedSetEnabled(NSMutableDictionary *state, BOOL enabled, NSDictionary *seed) {
-    if (enabled && !RTLCSharedHasProfile(state)) state[RTLCSharedProfileKey] = [seed copy];
+static BOOL RTLCSharedSetEnabled(NSMutableDictionary *state, BOOL enabled) {
+    if (enabled && !RTLCSharedHasProfile(state)) state[RTLCSharedProfileKey] = @{}; // Missing keys use the normal defaults.
     [state removeObjectForKey:@"lastEditor"]; // remove obsolete metadata on the next write
     state[RTLCSharedEnabledKey] = @(enabled);
     return YES;
