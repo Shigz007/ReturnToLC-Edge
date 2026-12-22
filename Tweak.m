@@ -2145,7 +2145,7 @@ static char RTLCGeometryContext;
 }
 - (void)settingsDeadline {
     if (self.doubleTapSettings || !self.tracking || self.suspended || !isActiveWindow(self.window) ||
-        self.settingsPanel || self.opening || self.failureAlert) return;
+        self.settingsClosing || self.returnAfterSettings || [self settingsHasActiveSubpanel] || self.opening || self.failureAlert) return;
     RTLCGesture g = self.touch.input;
     BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
     if ([self.touch armSettingsInside:inside]) [self.settingsFeedback selectionChanged];
@@ -2262,7 +2262,7 @@ static char RTLCGeometryContext;
     if (touch.state == UIGestureRecognizerStateBegan) {
         if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
         self.settingsTouchTracking = self.settingsPanel != nil;
-        BOOL second = !self.settingsTouchTracking && RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
+        BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
         g.settingsDuration = self.settingsHold / 100.0;
         g.holdDuration = self.dragHold / 100.0;
         touch.input = g;
@@ -2274,7 +2274,7 @@ static char RTLCGeometryContext;
         [self.tapFeedback prepare];
         [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:g.holdDuration
                       inModes:@[NSRunLoopCommonModes]];
-        if (!self.doubleTapSettings && !self.settingsTouchTracking) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration
+        if (!self.doubleTapSettings) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration
                       inModes:@[NSRunLoopCommonModes]];
         CALayer *shown = self.carrier.layer.presentationLayer;
         if (shown) {
@@ -2315,8 +2315,11 @@ static char RTLCGeometryContext;
     self.settingsTouchTracking = NO;
     self.completingSettingsDoubleTap = NO;
     if (action == RTLCReleaseActivate) {
-        if (beganInSettings || self.settingsPanel || !self.doubleTapSettings) [self returnToLC];
-        else if (second) [self openSettingsWithFeedback:YES];
+        if (!self.doubleTapSettings) [self returnToLC];
+        else if (second) {
+            if (beganInSettings && !self.settingsPanel) [self.settingsFeedback selectionChanged];
+            else [self openSettingsWithFeedback:YES];
+        }
         else {
             [self.settingsFeedback prepare];
             NSTimeInterval interval = self.settingsDouble / 100.0;
@@ -2324,16 +2327,23 @@ static char RTLCGeometryContext;
             [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:interval
                           inModes:@[NSRunLoopCommonModes]];
         }
-    } else if (action == RTLCReleaseSettings && !beganInSettings && !self.settingsPanel && !self.doubleTapSettings) {
-        [self openSettings];
+    } else if (action == RTLCReleaseSettings && !self.doubleTapSettings) {
+        // The long-hold haptic was already delivered at the settings deadline.
+        if (!beganInSettings && !self.settingsPanel) [self openSettings];
     }
 }
 - (BOOL)openSettings { return [self openSettingsWithFeedback:NO]; }
 - (BOOL)openSettingsWithFeedback:(BOOL)feedback {
     [self clearPendingTap];
     UIWindow *window = self.window;
-    if (self.settingsPanel || self.suspended || self.opening || self.failureAlert ||
+    if (self.suspended || self.opening || self.failureAlert ||
         !isActiveWindow(window) || !RTLCIsGuestApp()) return NO;
+    if (self.settingsPanel) {
+        if (self.settingsClosing || self.returnAfterSettings || [self settingsHasActiveSubpanel]) return NO;
+        // Recognize and preview the normal settings gesture without stacking sheets.
+        if (feedback) [self.settingsFeedback selectionChanged];
+        return YES;
+    }
     UIViewController *presenter = window.rootViewController;
     while (presenter.presentedViewController) presenter = presenter.presentedViewController;
     if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
