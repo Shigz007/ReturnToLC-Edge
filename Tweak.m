@@ -331,6 +331,32 @@ static NSString *RTLCTimingValue(NSInteger value) {
     return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s", @"%@ 秒", @"%@ 秒", @"%@초"), RTLCTimingDigits(value)];
 }
 
+// The legacy popover does not use the modern source-item morph. Animate
+// its presented content gently while leaving the system's chrome intact.
+static void RTLCAnimateLegacyPopover(UIViewController *controller, BOOL opening) {
+    if (RTLCUsesModernDesign() || UIAccessibilityIsReduceMotionEnabled()) return;
+    CALayer *layer = (controller.presentationController.presentedView ?: controller.view).layer;
+    [layer removeAnimationForKey:@"RTLC.LegacyPopover"];
+    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    scale.fromValue = opening ? @0.94 : @1;
+    scale.toValue = opening ? @1 : @0.96;
+    CABasicAnimation *opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    opacity.fromValue = opening ? @0 : @1;
+    opacity.toValue = opening ? @1 : @0;
+    CAAnimationGroup *group = [CAAnimationGroup animation];
+    group.animations = @[scale, opacity];
+    group.duration = opening ? 0.20 : 0.14;
+    scale.duration = group.duration;
+    opacity.duration = group.duration;
+    group.timingFunction = [CAMediaTimingFunction functionWithName:opening ? kCAMediaTimingFunctionEaseOut : kCAMediaTimingFunctionEaseIn];
+    group.removedOnCompletion = opening;
+    group.fillMode = opening ? kCAFillModeBackwards : kCAFillModeForwards;
+    [layer addAnimation:group forKey:@"RTLC.LegacyPopover"];
+}
+static void RTLCClearLegacyPopoverAnimation(UIViewController *controller) {
+    [(controller.presentationController.presentedView ?: controller.view).layer removeAnimationForKey:@"RTLC.LegacyPopover"];
+}
+
 @interface RTLCTimingPicker : UIViewController <UIPickerViewDataSource, UIPickerViewDelegate, UIPopoverPresentationControllerDelegate>
 @property(nonatomic) RTLCTimingKind kind;
 @property(nonatomic) NSInteger initialValue;
@@ -338,6 +364,18 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 @implementation RTLCTimingPicker
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    RTLCAnimateLegacyPopover(self, YES);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    RTLCAnimateLegacyPopover(self, NO);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    RTLCClearLegacyPopoverAnimation(self);
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.clearColor;
@@ -429,18 +467,47 @@ static NSString *RTLCTimingValue(NSInteger value) {
 // A native settings-style list for new OS hosts using the legacy design.
 @interface RTLCLegacyChoiceController : UITableViewController <UIPopoverPresentationControllerDelegate>
 @property(nonatomic, copy) NSArray<NSString *> *choices;
+@property(nonatomic, copy) NSArray<NSNumber *> *rowHeights;
+@property(nonatomic) BOOL requiresScrolling;
 @property(nonatomic) NSInteger selectedRow;
 @property(nonatomic, copy) void (^onChoice)(NSInteger row);
 @end
 @implementation RTLCLegacyChoiceController
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    RTLCAnimateLegacyPopover(self, YES);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    RTLCAnimateLegacyPopover(self, NO);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    RTLCClearLegacyPopoverAnimation(self);
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.clearColor;
     self.tableView.backgroundColor = UIColor.clearColor;
     self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 44;
+    self.tableView.estimatedRowHeight = 0;
     self.tableView.tableFooterView = [UIView new];
+    self.tableView.contentInset = UIEdgeInsetsZero;
+    self.tableView.bounces = NO;
+    self.tableView.alwaysBounceVertical = NO;
+    self.tableView.scrollEnabled = self.requiresScrolling;
+    self.tableView.showsVerticalScrollIndicator = self.requiresScrolling;
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // Only allow scrolling when accessibility sizing or an unusually small
+    // presentation truly makes the list taller than its viewport.
+    BOOL overflow = self.requiresScrolling || self.tableView.contentSize.height > CGRectGetHeight(self.tableView.bounds) + 2;
+    self.tableView.scrollEnabled = overflow;
+    self.tableView.showsVerticalScrollIndicator = overflow;
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)path {
+    return path.row >= 0 && (NSUInteger)path.row < self.rowHeights.count ? self.rowHeights[path.row].doubleValue : 44;
 }
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
     return UIModalPresentationNone;
@@ -457,6 +524,10 @@ static NSString *RTLCTimingValue(NSInteger value) {
     cell.backgroundColor = UIColor.clearColor;
     cell.tintColor = UIColor.systemBlueColor;
     cell.accessoryType = path.row == self.selectedRow ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    if ((NSUInteger)path.row + 1 == self.choices.count) {
+        // No divider or empty strip after the final native cell.
+        cell.separatorInset = UIEdgeInsetsMake(0, MAX(CGRectGetWidth(tableView.bounds), self.preferredContentSize.width) + 1, 0, 0);
+    }
     if (path.row == self.selectedRow) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
     return cell;
 }
@@ -1344,12 +1415,18 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     CGFloat available = CGRectGetWidth(self.view.bounds) - self.view.safeAreaInsets.left - self.view.safeAreaInsets.right;
     CGFloat width = MIN(MAX(128, ceil(widest) + 64), MAX(128, available - 24));
     CGFloat height = 0;
+    NSMutableArray<NSNumber *> *rowHeights = [NSMutableArray arrayWithCapacity:chooser.choices.count];
     for (NSString *choice in chooser.choices) {
         CGRect size = [choice boundingRectWithSize:CGSizeMake(MAX(64, width - 64), CGFLOAT_MAX)
             options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:font} context:nil];
-        height += MAX(44, ceil(CGRectGetHeight(size)) + 16);
+        CGFloat rowHeight = MAX(44, ceil(CGRectGetHeight(size)) + 16);
+        [rowHeights addObject:@(rowHeight)];
+        height += rowHeight;
     }
-    chooser.preferredContentSize = CGSizeMake(width, MIN(height + 8, MAX(120, CGRectGetHeight(self.view.bounds) * 0.65)));
+    chooser.rowHeights = rowHeights;
+    CGFloat maxHeight = MAX(120, CGRectGetHeight(self.view.bounds) * 0.65);
+    chooser.requiresScrolling = height > maxHeight;
+    chooser.preferredContentSize = CGSizeMake(width, MIN(height, maxHeight));
     chooser.modalPresentationStyle = UIModalPresentationPopover;
     UIPopoverPresentationController *popover = chooser.popoverPresentationController;
     popover.delegate = chooser;
