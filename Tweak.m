@@ -1446,28 +1446,48 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 
 - (void)restoreDefaults:(UIButton *)sender {
     RTLCResetScope scope = (RTLCResetScope)(sender.tag - RTLCResetButtonTagBase);
-    if (scope != RTLCResetAll || (!self.sharingEnabled && !self.sharingHasProfile)) {
-        [self performRestoreDefaults:scope];
-        return;
+    if (scope < RTLCResetPosition || scope > RTLCResetAll || self.presentedViewController) return;
+    NSString *message;
+    switch (scope) {
+        case RTLCResetPosition:
+            message = RTLCText(@"将停靠位置恢复默认，不影响外观和操作设置。",
+                @"Reset the dock position to its default without affecting appearance or behavior settings.",
+                @"將停靠位置恢復預設，不影響外觀和操作設定。",
+                @"配置位置を初期値に戻します。外観や操作設定には影響しません。",
+                @"도킹 위치를 기본값으로 되돌립니다. 외관 및 동작 설정에는 영향을 주지 않습니다.");
+            break;
+        case RTLCResetAppearance:
+            message = RTLCText(@"将侧键大小和不透明度恢复默认，不影响停靠位置和操作设置。",
+                @"Reset the edge button size and opacity to defaults without affecting its dock position or behavior settings.",
+                @"將側鍵大小和不透明度恢復預設，不影響停靠位置和操作設定。",
+                @"エッジボタンのサイズと不透明度を初期値に戻します。配置位置や操作設定には影響しません。",
+                @"엣지 버튼의 크기와 불투명도를 기본값으로 되돌립니다. 도킹 위치 및 동작 설정에는 영향을 주지 않습니다.");
+            break;
+        case RTLCResetBehavior:
+            message = RTLCText(@"将侧键行为和进入设置方式恢复默认，不影响截屏和录屏隐藏。",
+                @"Reset edge button behavior and the settings trigger to defaults without affecting screenshot and recording hiding.",
+                @"將側鍵行為和進入設定方式恢復預設，不影響截圖和螢幕錄影隱藏。",
+                @"エッジボタンの動作と設定の開き方を初期値に戻します。スクリーンショットや画面収録での非表示には影響しません。",
+                @"엣지 버튼 동작과 설정 열기 방식을 기본값으로 되돌립니다. 스크린샷 및 화면 기록 숨기기에는 영향을 주지 않습니다.");
+            break;
+        case RTLCResetAll:
+            message = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
+                @"Reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' individual settings.",
+                @"將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
+                @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
+                @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
+            break;
     }
-    if (self.presentedViewController) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCResetTitle(RTLCResetAll)
-        message:RTLCText(@"这会将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
-            @"This will reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' per-app settings.",
-            @"這會將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
-            @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
-            @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.")
-        preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCResetTitle(scope)
+        message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소") style:UIAlertActionStyleCancel handler:nil]];
     __weak RTLCSettingsController *weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"恢复全部",
-            @"Reset All",
-            @"恢復全部",
-            @"すべて戻す",
-            @"모두 초기화")
-        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-            [weakSelf performRestoreDefaults:RTLCResetAll];
-        }]];
+    NSString *confirm = scope == RTLCResetAll
+        ? RTLCText(@"恢复全部", @"Reset All", @"恢復全部", @"すべて戻す", @"모두 초기화")
+        : RTLCText(@"恢复", @"Reset", @"恢復", @"リセット", @"초기화");
+    [alert addAction:[UIAlertAction actionWithTitle:confirm style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [weakSelf performRestoreDefaults:scope];
+    }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
