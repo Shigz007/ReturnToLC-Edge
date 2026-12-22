@@ -2519,7 +2519,18 @@ static char RTLCGeometryContext;
     self.settingsPanel = nav;
     [self wake];
     if (feedback) [self.settingsFeedback selectionChanged];
-    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:^{
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        if (!overlay || overlay.settingsGeneration != generation || overlay.settingsClosing ||
+            overlay.settingsPanel != nav || overlay.suspended) return;
+        UIWindow *hostWindow = overlay.window;
+        // UIKit may finish inserting its sheet/dimming views after the window
+        // notifications. Restore the existing key's sibling order once, without
+        // recreating the interactive glass effect or adding a second window.
+        if (hostWindow && overlay.superview == hostWindow && hostWindow.subviews.lastObject != overlay)
+            [hostWindow bringSubviewToFront:overlay];
+        [overlay setNeedsLayout];
+    }];
     return YES;
 }
 - (void)returnToLC { [self returnToLCWithFeedback:YES]; }
