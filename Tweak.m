@@ -1672,7 +1672,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL observingDevice;
 @property(nonatomic) NSUInteger geometryGeneration;
 @property(nonatomic, strong) UIView *carrier;
-@property(nonatomic, strong) CALayer *shadowLayer;
+@property(nonatomic, strong) CALayer *shadowLayer, *shadowClipLayer;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic) BOOL usesNativeGlass;
 @property(nonatomic, strong) UIView *edgeHighlight;
@@ -1855,18 +1855,19 @@ static char RTLCGeometryContext;
     }
     // Render the shadow in its own cached layer beneath the material. Only
     // the shadow is rasterized, never the live blur or glass above it.
+    _shadowClipLayer = [CALayer layer];
+    _shadowClipLayer.mask = [CAShapeLayer layer];
     _shadowLayer = [CALayer layer];
-    _shadowLayer.frame = _carrier.bounds;
     _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
     _shadowLayer.shadowRadius = 2.5;
     _shadowLayer.shadowOpacity = 0.22;
     _shadowLayer.shadowOffset = CGSizeZero;
-    _shadowLayer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_shadowLayer.bounds
-                                                           cornerRadius:RTLCFineSizeWidth(self.sizePercent) / 2].CGPath;
     _shadowLayer.shouldRasterize = YES;
     _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
     _originalShadowOpacity = _shadowLayer.shadowOpacity;
-    [_carrier.layer insertSublayer:_shadowLayer atIndex:0];
+    [_shadowClipLayer addSublayer:_shadowLayer];
+    [_carrier.layer insertSublayer:_shadowClipLayer atIndex:0];
+    [self updateShadowGeometry];
     _glass.frame = _carrier.bounds;
     if (@available(iOS 17.5, *)) {
         _holdFeedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid
@@ -1934,6 +1935,28 @@ static char RTLCGeometryContext;
 - (void)accessibilityChanged:(NSNotification *)note {
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
 }
+// Clip the supplemental shadow to the exterior of the capsule only.
+- (void)updateShadowGeometry {
+    CGRect bounds = self.carrier.bounds;
+    const CGFloat padding = 16;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.shadowClipLayer.frame = CGRectInset(bounds, -padding, -padding);
+    CGRect outer = self.shadowClipLayer.bounds;
+    CGRect hole = CGRectInset(outer, padding, padding);
+    UIBezierPath *ring = [UIBezierPath bezierPathWithRect:outer];
+    [ring appendPath:[UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:CGRectGetWidth(hole) / 2]];
+    CAShapeLayer *mask = (CAShapeLayer *)self.shadowClipLayer.mask;
+    mask.frame = outer;
+    mask.fillRule = kCAFillRuleEvenOdd;
+    mask.fillColor = UIColor.whiteColor.CGColor;
+    mask.path = ring.CGPath;
+
+    self.shadowLayer.frame = hole;
+    self.shadowLayer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.shadowLayer.bounds
+                                                            cornerRadius:CGRectGetWidth(hole) / 2].CGPath;
+    [CATransaction commit];
+}
 // Keep the supplemental shadow pointing inward as the carrier crosses the screen.
 - (void)moveCarrierToCenter:(CGPoint)center {
     if (!CGPointEqualToPoint(self.carrier.center, center)) self.carrier.center = center;
@@ -1941,7 +1964,8 @@ static char RTLCGeometryContext;
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
     CGFloat offset = span > 0 ? bounded((mid - center.x) / span, -1, 1) : 0;
-    CGPoint shadow = CGPointMake(CGRectGetMidX(self.carrier.bounds) + offset, CGRectGetMidY(self.carrier.bounds));
+    CGPoint shadow = CGPointMake(CGRectGetMidX(self.shadowClipLayer.bounds) + offset,
+                                  CGRectGetMidY(self.shadowClipLayer.bounds));
     if (!CGPointEqualToPoint(self.shadowLayer.position, shadow)) {
         // Shift the cached shadow rather than changing its rendered path or
         // offset. Both the glass and shadow inherit the carrier transform.
@@ -2078,11 +2102,7 @@ static char RTLCGeometryContext;
     CGRect bounds = CGRectMake(0, 0, width, height);
     [UIView performWithoutAnimation:^{
         self.carrier.bounds = bounds;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        self.shadowLayer.bounds = bounds;
-        self.shadowLayer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:width / 2].CGPath;
-        [CATransaction commit];
+        [self updateShadowGeometry];
         [self moveCarrierToCenter:self.carrier.center];
         if (self.captureField) {
             self.captureField.frame = bounds;
