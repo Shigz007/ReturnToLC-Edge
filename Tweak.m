@@ -1951,6 +1951,19 @@ static char RTLCGeometryContext;
 - (void)accessibilityChanged:(NSNotification *)note {
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
 }
+// Keep the legacy shadow pointing inward as the carrier crosses the screen.
+- (void)moveCarrierToCenter:(CGPoint)center {
+    self.carrier.center = center;
+    if (self.usesNativeGlass) return;
+    CGRect area = [self safeMovementArea];
+    CGFloat mid = CGRectGetMidX(self.bounds);
+    CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
+    CGFloat offset = span > 0 ? bounded((mid - center.x) / span, -1, 1) : 0;
+    CGSize shadow = CGSizeMake(offset, 0);
+    if (!CGSizeEqualToSize(self.carrier.layer.shadowOffset, shadow)) {
+        self.carrier.layer.shadowOffset = shadow;
+    }
+}
 - (void)cancelInteraction {
     [self clearPendingTap];
     self.returnAfterSettings = NO;
@@ -1965,7 +1978,7 @@ static char RTLCGeometryContext;
     [self.edgeHighlight.layer removeAllAnimations];
     self.carrier.transform = CGAffineTransformIdentity;
     self.edgeHighlight.alpha = 1;
-    self.carrier.center = [self parkedCenter];
+    [self moveCarrierToCenter:[self parkedCenter]];
 }
 - (void)suspend {
     self.suspended = YES;
@@ -2247,8 +2260,7 @@ static char RTLCGeometryContext;
         [self cancelInteraction];
         [self wake];
     }
-    if (!self.tracking) self.carrier.center = [self parkedCenter];
-    self.carrier.layer.shadowOffset = CGSizeMake([self visibleDockLeading] ? 1 : -1, 0);
+    [self moveCarrierToCenter:self.tracking ? self.carrier.center : [self parkedCenter]];
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
@@ -2367,8 +2379,7 @@ static char RTLCGeometryContext;
     CGFloat initial = RTLCSpringSpeed(destination.x - p.x, destination.y - p.y, v.x, v.y);
     void (^layout)(void) = ^{
         self.carrier.transform = CGAffineTransformIdentity;
-        self.carrier.center = destination;
-        self.carrier.layer.shadowOffset = CGSizeMake([self visibleDockLeading] ? 1 : -1, 0);
+        [self moveCarrierToCenter:destination];
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:layout];
     else [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
@@ -2386,7 +2397,7 @@ static char RTLCGeometryContext;
     RTLCStretch scale = RTLCDragStretch(g.vx, g.vy);
     // Follow the finger directly; per-move animations pile up on ProMotion displays.
     [UIView performWithoutAnimation:^{
-        self.carrier.center = p;
+        [self moveCarrierToCenter:p];
         if (!reduce) self.carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
     }];
     if (reduce) return;
@@ -2484,7 +2495,8 @@ static char RTLCGeometryContext;
         if (shown) {
             CGPoint point = shown.position;
             [self.carrier.layer removeAnimationForKey:@"position"];
-            self.carrier.center = point;
+            [self.carrier.layer removeAnimationForKey:@"shadowOffset"];
+            [self moveCarrierToCenter:point];
         }
         self.startCenter = self.carrier.center;
         [self wake];
