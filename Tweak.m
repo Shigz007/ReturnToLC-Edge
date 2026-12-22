@@ -427,12 +427,24 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 // A native settings-style list for new OS hosts using the legacy design.
-@interface RTLCLegacyChoiceController : UITableViewController
+@interface RTLCLegacyChoiceController : UITableViewController <UIPopoverPresentationControllerDelegate>
 @property(nonatomic, copy) NSArray<NSString *> *choices;
 @property(nonatomic) NSInteger selectedRow;
 @property(nonatomic, copy) void (^onChoice)(NSInteger row);
 @end
 @implementation RTLCLegacyChoiceController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.clearColor;
+    self.tableView.backgroundColor = UIColor.clearColor;
+    self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 44;
+    self.tableView.tableFooterView = [UIView new];
+}
+- (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
+    return UIModalPresentationNone;
+}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.choices.count;
 }
@@ -442,6 +454,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     content.text = self.choices[path.row];
     content.textProperties.numberOfLines = 0;
     cell.contentConfiguration = content;
+    cell.backgroundColor = UIColor.clearColor;
     cell.tintColor = UIColor.systemBlueColor;
     cell.accessoryType = path.row == self.selectedRow ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     if (path.row == self.selectedRow) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
@@ -452,7 +465,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
     if (path.row < 0 || path.row >= self.choices.count) return;
     self.selectedRow = path.row;
     if (self.onChoice) self.onChoice(path.row);
-    [self.navigationController popViewControllerAnimated:YES];
+    [self dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 @end
 
@@ -1302,7 +1315,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 - (void)showLegacyChoice:(UIButton *)button {
     if (!RTLCNeedsLegacyChoiceList() || self.presentedViewController || self.navigationController.topViewController != self) return;
     BOOL depth = button.tag == RTLCDepthChoiceTag;
-    RTLCLegacyChoiceController *chooser = [[RTLCLegacyChoiceController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    RTLCLegacyChoiceController *chooser = [[RTLCLegacyChoiceController alloc] initWithStyle:UITableViewStylePlain];
     chooser.title = button.accessibilityLabel;
     chooser.choices = depth ? @[[self titleForDepth:0], [self titleForDepth:1], [self titleForDepth:2]]
                             : @[RTLCSettingsGestureTitle(YES), RTLCSettingsGestureTitle(NO)];
@@ -1314,7 +1327,25 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         if (depth) [panel selectDepth:row button:weakButton];
         else [panel selectSettingsGesture:row == 0 button:weakButton];
     };
-    [self.navigationController pushViewController:chooser animated:!UIAccessibilityIsReduceMotionEnabled()];
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
+    CGFloat widest = 0;
+    for (NSString *choice in chooser.choices) widest = MAX(widest, [choice sizeWithAttributes:@{NSFontAttributeName:font}].width);
+    CGFloat available = CGRectGetWidth(self.view.bounds) - self.view.safeAreaInsets.left - self.view.safeAreaInsets.right;
+    CGFloat width = MIN(MAX(128, ceil(widest) + 64), MAX(128, available - 24));
+    CGFloat height = 0;
+    for (NSString *choice in chooser.choices) {
+        CGRect size = [choice boundingRectWithSize:CGSizeMake(MAX(64, width - 64), CGFLOAT_MAX)
+            options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:font} context:nil];
+        height += MAX(44, ceil(CGRectGetHeight(size)) + 16);
+    }
+    chooser.preferredContentSize = CGSizeMake(width, MIN(height + 8, MAX(120, CGRectGetHeight(self.view.bounds) * 0.65)));
+    chooser.modalPresentationStyle = UIModalPresentationPopover;
+    UIPopoverPresentationController *popover = chooser.popoverPresentationController;
+    popover.delegate = chooser;
+    popover.sourceView = button;
+    popover.sourceRect = button.bounds;
+    popover.permittedArrowDirections = (UIPopoverArrowDirection)0;
+    [self presentViewController:chooser animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
