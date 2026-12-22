@@ -495,6 +495,9 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic, copy) void (^onClosing)(void);
 @property(nonatomic, copy) void (^onDismiss)(void);
 @property(nonatomic) BOOL closingRequested, observingInteractiveDismissal;
+@property(nonatomic, weak) UIWindowScene *systemAppearanceScene;
+@property(nonatomic, strong) id systemAppearanceRegistration;
+- (void)followSystemAppearanceInScene:(UIWindowScene *)scene;
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 - (void)closeSettings;
 - (void)refreshTimingRows;
@@ -513,6 +516,44 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 
 @implementation RTLCSettingsController
+- (void)refreshSystemAppearance {
+    UIWindowScene *scene = self.systemAppearanceScene;
+    UINavigationController *nav = self.navigationController;
+    if (!scene || !nav) return;
+    // Read above the guest's window and presenting view controller, which may
+    // have forced a light appearance. Keep the override local to our sheet.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    UIUserInterfaceStyle style = scene.screen.traitCollection.userInterfaceStyle;
+#pragma clang diagnostic pop
+    if (style == UIUserInterfaceStyleUnspecified) style = scene.traitCollection.userInterfaceStyle;
+    if (nav.overrideUserInterfaceStyle != style) nav.overrideUserInterfaceStyle = style;
+}
+- (void)refreshAppearanceAfterActivation:(NSNotification *)note {
+    if (note.object == self.systemAppearanceScene || ![note.object isKindOfClass:UIScene.class])
+        [self refreshSystemAppearance];
+}
+- (void)followSystemAppearanceInScene:(UIWindowScene *)scene {
+    if (!scene || self.systemAppearanceScene) return;
+    self.systemAppearanceScene = scene;
+    [self refreshSystemAppearance];
+    if (@available(iOS 17.0, *)) {
+        self.systemAppearanceRegistration = [scene registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
+                                                                 withTarget:self action:@selector(refreshSystemAppearance)];
+    }
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(refreshAppearanceAfterActivation:)
+               name:UISceneDidActivateNotification object:scene];
+    [nc addObserver:self selector:@selector(refreshAppearanceAfterActivation:)
+               name:UIApplicationDidBecomeActiveNotification object:nil];
+}
+- (void)dealloc {
+    if (@available(iOS 17.0, *)) {
+        if (self.systemAppearanceRegistration)
+            [self.systemAppearanceScene unregisterForTraitChanges:self.systemAppearanceRegistration];
+    }
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.estimatedSectionFooterHeight = 0;
@@ -2692,6 +2733,8 @@ static char RTLCGeometryContext;
         [overlay wake];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
+    // Only the compatibility presentation on a new OS needs this override.
+    if (RTLCNeedsLegacyChoiceList()) [panel followSystemAppearanceInScene:window.windowScene];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
                                                   [UISheetPresentationControllerDetent largeDetent]];
