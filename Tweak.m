@@ -1232,18 +1232,12 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     NSInteger value = [self valueForTimingKind:kind];
     UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
                     scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular]];
-    // A native glass source item lets UIKit own the source-to-popover
-    // morph. Keep the compact numeric wheel, not a fabricated transition.
-    UIButtonConfiguration *style = nil;
-    if (@available(iOS 26.0, *)) {
-        if (RTLCUsesModernDesign()) style = [UIButtonConfiguration glassButtonConfiguration];
-    }
-    if (!style) {
-        style = [UIButtonConfiguration tintedButtonConfiguration];
-        style.baseBackgroundColor = UIColor.tertiaryLabelColor;
-    }
+    // Keep the original gray numeric capsule; the picker still uses
+    // the system's source-item presentation on modern iOS.
+    UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
     style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     style.baseForegroundColor = UIColor.labelColor;
+    style.baseBackgroundColor = UIColor.tertiaryLabelColor;
     style.contentInsets = RTLCPillInsets();
     style.attributedTitle = [[NSAttributedString alloc] initWithString:RTLCTimingDigits(value)
                                                           attributes:@{NSFontAttributeName: font}];
