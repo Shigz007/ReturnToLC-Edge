@@ -1763,7 +1763,7 @@ static char RTLCGeometryContext;
 @property(nonatomic, strong) CALayer *shadowLayer;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic) BOOL usesNativeGlass;
-@property(nonatomic, strong) CAShapeLayer *edgeHighlight;
+@property(nonatomic, strong) UIView *edgeHighlight;
 @property(nonatomic) BOOL leading;
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) int blockedDockSide;
@@ -1889,23 +1889,20 @@ static char RTLCGeometryContext;
     UIColor *stroke = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.edgeHighlight.strokeColor = stroke.CGColor;
+    self.edgeHighlight.layer.borderColor = stroke.CGColor;
     [CATransaction commit];
 }
 
-// Keep the stroke just inside the blur's clipping edge. The single
-// outline inherits the carrier's opacity and transform; it never animates
-// independently or competes with the rounded material's antialiasing.
+// Draw one border on the full capsule bounds. CALayer's border is
+// drawn inside the edge; there is no extra inset or independent opacity.
 - (void)updateLegacyOutlineGeometry {
     if (self.usesNativeGlass || !self.edgeHighlight) return;
     CGRect bounds = self.glass.bounds;
-    CGRect inset = CGRectInset(bounds, 0.5, 0.5);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.edgeHighlight.frame = bounds;
-    self.edgeHighlight.contentsScale = MAX(1, self.traitCollection.displayScale);
-    self.edgeHighlight.path = [UIBezierPath bezierPathWithRoundedRect:inset
-                                                       cornerRadius:CGRectGetWidth(inset) / 2].CGPath;
+    self.edgeHighlight.layer.cornerRadius = self.glass.layer.cornerRadius;
+    self.edgeHighlight.layer.contentsScale = MAX(1, self.traitCollection.displayScale);
     [CATransaction commit];
 }
 
@@ -1973,8 +1970,8 @@ static char RTLCGeometryContext;
         _shadowLayer.shadowRadius = 2.5;
         _shadowLayer.shadowOpacity = 0.16;
         _shadowLayer.shadowOffset = CGSizeZero;
-        _shadowLayer.shouldRasterize = YES;
-        _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
+        // A stale raster cache can flash during live capsule transforms.
+        _shadowLayer.shouldRasterize = NO;
         [_legacyMaterial.layer insertSublayer:_shadowLayer atIndex:0];
         [self updateShadowGeometry];
     }
@@ -1991,10 +1988,11 @@ static char RTLCGeometryContext;
     // Liquid Glass supplies its own contour. Use the adaptive separator only
     // when using the traditional material, including compatibility hosts.
     if (!_usesNativeGlass) {
-        _edgeHighlight = [CAShapeLayer layer];
-        _edgeHighlight.fillColor = UIColor.clearColor.CGColor;
-        _edgeHighlight.lineWidth = 0.5;
-        [_glass.contentView.layer addSublayer:_edgeHighlight];
+        _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
+        _edgeHighlight.userInteractionEnabled = NO;
+        _edgeHighlight.backgroundColor = UIColor.clearColor;
+        _edgeHighlight.layer.borderWidth = 0.5;
+        [_glass.contentView addSubview:_edgeHighlight];
         [self updateLegacyOutlineGeometry];
         [self updateLegacyOutlineColor];
     }
@@ -2068,8 +2066,8 @@ static char RTLCGeometryContext;
     CGPoint shadow = CGPointMake(CGRectGetMidX(self.carrier.bounds) + offset,
                                   CGRectGetMidY(self.carrier.bounds));
     if (!CGPointEqualToPoint(self.shadowLayer.position, shadow)) {
-        // Shift the cached shadow rather than changing its rendered path or
-        // offset. Both the glass and shadow inherit the carrier transform.
+        // Shift the shadow without rebuilding its path. Both the glass and
+        // shadow inherit the carrier transform; raster caching is disabled.
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         self.shadowLayer.position = shadow;
@@ -2158,7 +2156,6 @@ static char RTLCGeometryContext;
     }
     [self updateLegacyOutlineColor];
     [self updateLegacyOutlineGeometry];
-    self.shadowLayer.rasterizationScale = MAX(1, self.window.windowScene.screen.scale);
     // effectiveGeometry is KVO-observable since iOS 16; device notifications
     // and the delayed re-check in checkRotation remain as a fallback.
     if (@available(iOS 16.0, *)) {
@@ -2461,7 +2458,14 @@ static char RTLCGeometryContext;
                                  CGRectGetWidth(self.carrier.bounds), 0);
         CGFloat exposed = leading ? CGRectGetMaxX(face) - CGRectGetMinX(self.bounds)
                                   : CGRectGetMaxX(self.bounds) - CGRectGetMinX(face);
-        CGFloat offset = MIN(3.0 * (self.idleDepth + 1), MAX(0, exposed - 3));
+        // Keep the same visible-width fraction at every size. The 3pt dock
+        // gap is not part of the capsule width: first close the gap, then
+        // conceal 0, 1/3 or 2/3 of the face. Preserve the minimum visible
+        // fraction and do not cross extra host safe-area margins.
+        CGFloat width = CGRectGetWidth(face);
+        CGFloat fraction = (3.0 - self.idleDepth) / 3.0;
+        CGFloat desiredOffset = edgeGap + width * (1.0 - fraction);
+        CGFloat offset = MIN(desiredOffset, MAX(0, exposed - width * fraction));
         self.carrier.transform = CGAffineTransformMakeTranslation(leading ? -offset : offset, 0);
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
