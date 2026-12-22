@@ -119,34 +119,6 @@ static NSString *RTLCText(NSString *zh, NSString *en, NSString *traditional, NSS
     return en;
 }
 
-// Keep the read-only comparison in the test build to verify on-device selection.
-static NSString *RTLCDiagnosticLanguage(id raw, NSString *missing) {
-    if ([raw isKindOfClass:NSArray.class]) raw = [raw firstObject];
-    if (![raw isKindOfClass:NSString.class]) return missing;
-    NSString *code = raw;
-    if (!code.length || code.length > 32) return missing;
-    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
-        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"];
-    return [code rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound ? code : missing;
-}
-static NSString *RTLCPreviewLanguageDiagnostic(void) {
-    NSString *missing = RTLCText(@"未读到",
-            @"Unavailable",
-            @"未讀到",
-            @"未取得",
-            @"읽지 못함");
-    NSDictionary *guest = [NSUserDefaults respondsToSelector:@selector(guestAppInfo)]
-        ? [NSUserDefaults guestAppInfo] : nil;
-    NSString *hostLanguage = RTLCDiagnosticLanguage(RTLCHostLanguagePreference(), missing);
-    NSString *guestLanguage = RTLCDiagnosticLanguage(guest[@"LCSelectedLanguage"], missing);
-    NSString *preferred = RTLCDiagnosticLanguage(NSLocale.preferredLanguages, missing);
-    return [NSString stringWithFormat:RTLCText(@"语言对照（仅测试）\nLiveContainer 语言偏好：%@\n容器 App 指定语言：%@\n此进程首选语言：%@",
-            @"Language Debug (Test Only)\nLiveContainer Language Preference: %@\nContainer App Language: %@\nProcess Preferred Language: %@",
-            @"語言對照（僅測試）\nLiveContainer 語言偏好：%@\n容器 App 指定語言：%@\n此程序首選語言：%@",
-            @"言語参照（テスト専用）\nLiveContainer の言語設定：%@\nコンテナ App の指定言語：%@\nこのプロセスの優先言語：%@",
-            @"언어 대조(테스트 전용)\nLiveContainer 언어 기본 설정: %@\n컨테이너 앱 지정 언어: %@\n현재 프로세스 기본 언어: %@"),
-            hostLanguage, guestLanguage, preferred];
-}
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
     return doubleTap ? RTLCText(@"双击",
@@ -683,7 +655,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
             @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
             @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
-        return [NSString stringWithFormat:@"%@\n\n%@", help, RTLCPreviewLanguageDiagnostic()];
+        return help;
     }
     return nil;
 }
