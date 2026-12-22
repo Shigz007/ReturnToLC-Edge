@@ -378,7 +378,6 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic) float activeThumbPercent;
 @property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
 @property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
-@property(nonatomic) BOOL globalEditAcknowledged, noticeVisible, sharedLastEditor, trackingAppearance;
 @property(nonatomic, copy) void (^onDepthChange)(NSInteger depth);
 @property(nonatomic, copy) void (^onTimingChange)(RTLCTimingKind kind, NSInteger value);
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
@@ -402,26 +401,14 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
-    RTLCNoticeSection, RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
+    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
 };
-
-@interface RTLCCompactNoticeButton : UIButton
-@end
-@implementation RTLCCompactNoticeButton
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    if ([super pointInside:point withEvent:event]) return YES;
-    if (!self.enabled || self.hidden || !self.userInteractionEnabled) return NO;
-    CGFloat vertical = MAX(0, (44 - CGRectGetHeight(self.bounds)) / 2);
-    return CGRectContainsPoint(CGRectInset(self.bounds, 0, -vertical), point);
-}
-@end
 
 static const NSInteger RTLCResetButtonTagBase = 400;
 
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.noticeVisible = [self showsGlobalNotice];
     self.tableView.estimatedSectionFooterHeight = 0;
     self.title = RTLCText(@"侧键设置",
             @"Edge Button Settings",
@@ -456,114 +443,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 }
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     if (self.onDismiss) self.onDismiss();
-}
-- (BOOL)showsGlobalNotice {
-    return self.sharingEnabled && !self.sharingExcluded && !self.sharedLastEditor && !self.globalEditAcknowledged;
-}
-- (BOOL)locksSettingsInSection:(NSInteger)section {
-    return [self showsGlobalNotice] && section != RTLCNoticeSection &&
-           section != RTLCGlobalSection && section != RTLCFullResetSection;
-}
-- (void)applyEditingStateToButton:(UIButton *)button locked:(BOOL)locked color:(UIColor *)color {
-    if (!button) return;
-    button.enabled = !locked;
-    UIButtonConfiguration *style = button.configuration;
-    if (style) {
-        style.baseForegroundColor = locked ? UIColor.tertiaryLabelColor : color;
-        if (style.attributedTitle.length) {
-            NSMutableAttributedString *title = [style.attributedTitle mutableCopy];
-            NSRange range = NSMakeRange(0, title.length);
-            if (locked) [title addAttribute:NSForegroundColorAttributeName value:UIColor.tertiaryLabelColor range:range];
-            else [title removeAttribute:NSForegroundColorAttributeName range:range];
-            style.attributedTitle = title;
-        }
-        button.configuration = style;
-    }
-}
-- (void)updateResetButtonsInView:(UIView *)view locked:(BOOL)locked {
-    for (NSInteger scope = RTLCResetPosition; scope <= RTLCResetAll; ++scope) {
-        UIButton *button = (UIButton *)[view viewWithTag:RTLCResetButtonTagBase + scope];
-        if (![button isKindOfClass:UIButton.class]) continue;
-        [button setTitleColor:UIColor.tertiaryLabelColor forState:UIControlStateDisabled];
-        button.enabled = !locked;
-    }
-}
-- (void)updateEditingStateForCell:(UITableViewCell *)cell section:(NSInteger)section {
-    BOOL locked = [self locksSettingsInSection:section];
-    cell.userInteractionEnabled = !locked;
-    // Apply a single semantic disabled text color, not a second alpha multiplier.
-    // Keep UIKit's normal automatic configuration updates when editing is allowed.
-    if (section == RTLCBehaviorSection || section == RTLCEntrySection || section == RTLCCaptureSection) {
-        UIListContentConfiguration *style = (UIListContentConfiguration *)cell.contentConfiguration;
-        if ([style isKindOfClass:UIListContentConfiguration.class]) {
-            cell.automaticallyUpdatesContentConfiguration = !locked;
-            style = [style copy];
-            if (locked) {
-                style.textProperties.color = UIColor.tertiaryLabelColor;
-                style.textProperties.colorTransformer = nil;
-            } else {
-                UIListContentConfiguration *normal = [UIListContentConfiguration cellConfiguration];
-                style.textProperties.color = normal.textProperties.color;
-                style.textProperties.colorTransformer = normal.textProperties.colorTransformer;
-            }
-            cell.contentConfiguration = style;
-        }
-    }
-    // UIKit may manage accessory alpha and reset buttons live outside contentView.
-    // Apply the actual disabled state directly to each control instead.
-    if (section == RTLCAppearanceSection) {
-        for (NSInteger row = 0; row < 3; ++row) {
-            UILabel *label = (UILabel *)[cell.contentView viewWithTag:300 + row];
-            label.textColor = locked ? UIColor.tertiaryLabelColor : UIColor.labelColor;
-            UISlider *slider = (UISlider *)[cell.contentView viewWithTag:100 + row];
-            slider.enabled = !locked && (row != 2 || RTLCIdleFraction(self.activePercent) > 0);
-            UIButton *number = (UIButton *)[cell.contentView viewWithTag:200 + row];
-            [self applyEditingStateToButton:number locked:locked color:UIColor.secondaryLabelColor];
-        }
-    } else if (section == RTLCBehaviorSection || section == RTLCEntrySection || section == RTLCCaptureSection) {
-        UIView *accessory = cell.accessoryView;
-        if ([accessory isKindOfClass:UISwitch.class]) {
-            UISwitch *toggle = (UISwitch *)accessory;
-            toggle.onTintColor = locked ? UIColor.systemGray3Color : nil;
-            toggle.enabled = !locked;
-        } else if ([accessory isKindOfClass:UIButton.class]) {
-            UIButton *menu = (UIButton *)accessory;
-            menu.tintColor = locked ? UIColor.tertiaryLabelColor : UIColor.secondaryLabelColor;
-            [self applyEditingStateToButton:menu locked:locked color:UIColor.secondaryLabelColor];
-        } else if ([accessory isKindOfClass:UIStackView.class]) {
-            for (UIView *child in ((UIStackView *)accessory).arrangedSubviews) {
-                if ([child isKindOfClass:UIButton.class])
-                    [self applyEditingStateToButton:(UIButton *)child locked:locked color:UIColor.labelColor];
-                else if ([child isKindOfClass:UILabel.class])
-                    ((UILabel *)child).textColor = locked ? UIColor.tertiaryLabelColor : UIColor.secondaryLabelColor;
-            }
-        }
-    } else if (section == RTLCPartialResetSection || section == RTLCFullResetSection) {
-        [self updateResetButtonsInView:cell locked:locked];
-    }
-    if (locked) cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
-    else cell.accessibilityTraits &= ~UIAccessibilityTraitNotEnabled;
-}
-- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
-    [self updateEditingStateForCell:cell section:path.section];
-}
-- (void)refreshGlobalNotice {
-    if (self.trackingAppearance) return;
-    BOOL visible = [self showsGlobalNotice];
-    if (self.noticeVisible == visible) return;
-    self.noticeVisible = visible;
-    [UIView performWithoutAnimation:^{
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:RTLCNoticeSection] withRowAnimation:UITableViewRowAnimationNone];
-        for (UITableViewCell *cell in self.tableView.visibleCells) {
-            NSIndexPath *path = [self.tableView indexPathForCell:cell];
-            if (path) [self updateEditingStateForCell:cell section:path.section];
-        }
-    }];
-}
-- (void)acknowledgeGlobalEdit {
-    if (![self showsGlobalNotice]) return;
-    self.globalEditAcknowledged = YES;
-    [self refreshGlobalNotice];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == RTLCAppearanceSection) return RTLCText(@"外观",
@@ -604,15 +483,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     return header;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RTLCSectionCount; }
-- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    // An actual zero asks the table to fall back to the grouped header height.
-    return section == RTLCNoticeSection ? CGFLOAT_MIN : UITableViewAutomaticDimension;
-}
-- (CGFloat)tableView:(UITableView *)tableView estimatedHeightForHeaderInSection:(NSInteger)section {
-    return section == RTLCNoticeSection ? CGFLOAT_MIN : tableView.estimatedSectionHeaderHeight;
-}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == RTLCNoticeSection) return self.noticeVisible ? 1 : 0;
     if (section == RTLCGlobalSection) return self.sharingEnabled ? 2 : 1;
     if (section == RTLCBehaviorSection) return self.idleRetraction ? 5 : 3;
     if (section == RTLCEntrySection) return 2;
@@ -631,11 +502,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"目前 LiveContainer 環境不支援跨 App 全域設定。",
             @"この LiveContainer 環境では App 間のグローバル設定に対応していません。",
             @"현재 LiveContainer 환경에서는 앱 간 전역 설정을 지원하지 않습니다.");
-        NSString *base = RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置；在任一 App 中修改某项时，仅该项会同时更新到全局设置和该 App 的独立设置。关闭后，各 App 使用各自的独立设置。",
-            @"When enabled, this app's settings and position become the global settings. When you change an item in any app, only that item updates both global settings and that app's per-app settings. When disabled, each app uses its own per-app settings.",
-            @"開啟後，將目前 App 的設定與位置作為全域設定；在任一 App 中修改某項時，僅該項會同時更新至全域設定與該 App 的獨立設定。關閉後，各 App 使用各自的獨立設定。",
-            @"オンにすると、この App の設定と位置がグローバル設定になります。いずれかの App で項目を変更すると、その項目のみグローバル設定とその App の個別設定の両方に反映されます。オフにすると、各 App はそれぞれの個別設定を使用します。",
-            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 어느 앱에서든 항목을 변경하면 해당 항목만 전역 설정과 그 앱의 개별 설정에 함께 반영됩니다. 끄면 각 앱이 저마다의 개별 설정을 사용합니다.");
+        NSString *base = RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置。使用全局设置时，改动会同步至所有未排除的 App，不影响独立设置。关闭后，各 App 恢复各自的独立设置和位置。",
+            @"When enabled, this app's settings and position become the global settings. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app returns to its own settings and position.",
+            @"開啟後，將目前 App 的設定與位置作為全域設定。使用全域設定時，變動會同步至所有未排除的 App，不影響獨立設定。關閉後，各 App 恢復各自的獨立設定與位置。",
+            @"オンにすると、この App の設定と位置がグローバル設定になります。グローバル設定への変更は除外されていないすべての App に適用され、個別設定には影響しません。オフにすると、各 App は元の個別設定と位置に戻ります。",
+            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 기존 개별 설정과 위치로 돌아갑니다.");
         if (!self.sharingEnabled) return base;
         NSString *exclusion = RTLCText(@"开启「排除此 App」后，当前 App 使用独立设置，不影响其他 App；取消排除后会重新使用全局设置。",
             @"Turning on \"Exclude This App\" lets this app use its own per-app settings without affecting other apps. Turning it off resumes using global settings.",
@@ -644,11 +515,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"‘이 앱 제외’를 켜면 다른 앱에 영향을 주지 않고 이 앱만 개별 설정을 사용합니다. 끄면 다시 전역 설정을 사용합니다.");
         return [NSString stringWithFormat:@"%@\n\n%@", base, exclusion];
     }
-    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别，不会关闭全局设置，也不影响截屏和录屏隐藏。若当前 App 正在使用全局设置，也会同步恢复全局设置中的该类别。",
-            @"Resets only the selected category without turning off global settings or affecting screenshot and recording hiding. If this app is using global settings, the same category in global settings is also reset.",
-            @"僅恢復所選類別，不會關閉全域設定，也不影響截圖和螢幕錄影隱藏。若目前 App 正在使用全域設定，也會同步恢復全域設定中的該類別。",
-            @"選択したカテゴリのみリセットします。グローバル設定はオフにならず、スクリーンショット・画面収録での非表示にも影響しません。この App がグローバル設定を使用している場合、グローバル設定の該当カテゴリも同時にリセットされます。",
-            @"선택한 항목만 초기화하며, 전역 설정을 끄거나 스크린샷 및 화면 기록 숨기기에 영향을 주지 않습니다. 이 앱이 전역 설정을 사용 중인 경우 전역 설정의 해당 항목도 함께 초기화됩니다.");
+    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别，不会关闭全局设置，也不影响截屏和录屏隐藏。使用全局设置时，只恢复全局设置中的该类别，不影响独立设置。",
+            @"Resets only the selected category without turning off global settings or affecting screenshot and recording hiding. When using global settings, resets only that global category, leaving individual settings unchanged.",
+            @"僅恢復所選類別，不會關閉全域設定，也不影響截圖和螢幕錄影隱藏。使用全域設定時，只恢復全域設定中的該類別，不影響獨立設定。",
+            @"選択したカテゴリのみリセットします。グローバル設定はオフにならず、スクリーンショットや画面収録での非表示にも影響しません。グローバル設定を使用中は、該当するグローバル設定のみをリセットし、個別設定は変更しません。",
+            @"선택한 항목만 초기화하며, 전역 설정을 끄거나 스크린샷 및 화면 기록 숨기기에 영향을 주지 않습니다. 전역 설정을 사용하는 경우 해당 전역 항목만 초기화하며 개별 설정은 변경하지 않습니다.");
     if (section == RTLCFullResetSection) {
         NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
             @"Resets all edge button settings and position for this app to defaults, disables global settings, and clears the exclusion list without affecting other apps' per-app settings.",
@@ -853,7 +724,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [UIView performWithoutAnimation:^{ [self refreshCaptureFooter]; }];
 }
 - (void)commitSettings {
-    if ([self showsGlobalNotice]) return;
     if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested,
                                      self.sizePercent, self.activePercent, self.idlePercent, self.previewIdle);
 }
@@ -889,7 +759,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     } else {
         slider.maximumValue = max > 0 ? max : 1;
     }
-    slider.enabled = max > 0 && ![self showsGlobalNotice];
+    slider.enabled = max > 0;
 }
 - (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync {
     const NSInteger value = [self appearancePercent:row];
@@ -950,7 +820,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     });
 }
 - (void)dragAppearance:(RTLCSettingsSlider *)slider {
-    if ([self showsGlobalNotice]) return;
     if (slider.ignoresTrackingUntilNewTouch) return;
     if (@available(iOS 26.0, *)) {
         if (slider.isTracking) {
@@ -970,25 +839,19 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
-    if (!slider.ignoresTrackingUntilNewTouch && ![self showsGlobalNotice]) {
+    if (!slider.ignoresTrackingUntilNewTouch) {
         if (slider.tag == 101) self.followingActiveSlider = NO;
         [self applySlider:slider settle:YES];
         if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
     }
-    self.trackingAppearance = NO;
-    [self refreshGlobalNotice];
 }
 - (void)cancelAppearance:(UISlider *)slider {
     if (slider.tag == 101) {
         self.followingActiveSlider = NO;
         [self updateAppearanceControls:2 synchronizeSlider:YES];
     }
-    self.trackingAppearance = NO;
-    [self refreshGlobalNotice];
 }
 - (void)startAppearance:(RTLCSettingsSlider *)slider {
-    if ([self showsGlobalNotice]) return;
-    self.trackingAppearance = YES;
     [self.view endEditing:YES];
     if (@available(iOS 26.0, *)) {
         double raw = slider.tag == 102 ? fmin(self.activePercent, RTLCIdlePercentFromFraction(slider.value)) : slider.value;
@@ -1001,7 +864,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [self commitSettings];
 }
 - (void)enterAppearance:(UIButton *)button {
-    if ([self showsGlobalNotice]) return;
     NSInteger row = button.tag - 200, lo = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
     NSInteger hi = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
     NSString *message = [NSString stringWithFormat:RTLCText(@"请输入 %ld–%ld 之间的整数百分比。",
@@ -1027,7 +889,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         NSInteger value = 0;
         if (![scanner scanInteger:&value] || !scanner.isAtEnd) return;
         RTLCSettingsController *panel = weakSelf;
-        if (!panel || [panel showsGlobalNotice]) return;
+        if (!panel) return;
         [panel setAppearanceRow:row percent:value settle:NO];
         [panel updateAppearanceControls:row synchronizeSlider:YES];
         [panel commitSettings];
@@ -1048,7 +910,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         slider.trackConfiguration = track;
     }
     if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
-    else slider.enabled = ![self showsGlobalNotice];
     slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
     slider.accessibilityLabel = [self appearanceName:row];
     slider.accessibilityValue = RTLCPercent((int)[self appearancePercent:row]);
@@ -1086,7 +947,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     label.adjustsFontForContentSizeCategory = YES;
     label.numberOfLines = 0;
     label.text = name;
-    label.tag = 300 + row;
 
     UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
@@ -1141,7 +1001,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         UIAction *item = [UIAction actionWithTitle:RTLCSettingsGestureTitle(doubleTap) image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
                 RTLCSettingsController *panel = weakSelf;
-                if (!panel || [panel showsGlobalNotice] || panel.doubleTapSettings == doubleTap) return;
+                if (!panel || panel.doubleTapSettings == doubleTap) return;
                 panel.doubleTapSettings = doubleTap;
                 if (panel.onSettingsGestureChange) panel.onSettingsGestureChange(doubleTap);
                 [panel updateSettingsGestureButton:weakButton];
@@ -1201,7 +1061,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     chip.accessibilityValue = RTLCTimingValue(value);
     CGSize intrinsic = [accessory systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
     accessory.bounds = CGRectMake(0, 0, ceil(intrinsic.width), ceil(intrinsic.height));
-    [self updateEditingStateForCell:cell section:kind == RTLCTimingIdle || kind == RTLCTimingDrag ? RTLCBehaviorSection : RTLCEntrySection];
     [cell setNeedsLayout];
 }
 - (void)refreshTimingRows {
@@ -1213,7 +1072,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
     BOOL timing = (path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1);
-    return timing && ![self locksSettingsInSection:path.section] ? path : nil;
+    return timing ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
@@ -1222,7 +1081,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [self openTimingPicker:(UIButton *)accessory.arrangedSubviews.firstObject];
 }
 - (void)openTimingPicker:(UIButton *)chip {
-    if ([self showsGlobalNotice] || !chip.window || self.presentedViewController) return;
+    if (!chip.window || self.presentedViewController) return;
     RTLCTimingKind kind = (RTLCTimingKind)chip.tag;
     RTLCTimingPicker *chooser = [RTLCTimingPicker new];
     chooser.kind = kind;
@@ -1230,7 +1089,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     __weak RTLCSettingsController *weakPanel = self;
     chooser.onValueChange = ^(NSInteger value) {
         RTLCSettingsController *panel = weakPanel;
-        if (!panel || [panel showsGlobalNotice] || value == [panel valueForTimingKind:kind]) return;
+        if (!panel || value == [panel valueForTimingKind:kind]) return;
         if (kind == RTLCTimingIdle) panel.idleDelay = value;
         else if (kind == RTLCTimingDrag) panel.dragHold = value;
         else if (kind == RTLCTimingHold) panel.settingsHold = value;
@@ -1282,7 +1141,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         UIAction *item = [UIAction actionWithTitle:[self titleForDepth:depth] image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
                 RTLCSettingsController *panel = weakSelf;
-                if (!panel || [panel showsGlobalNotice] || panel.idleDepth == depth) return;
+                if (!panel || panel.idleDepth == depth) return;
                 panel.idleDepth = depth;
                 if (panel.onDepthChange) panel.onDepthChange(depth);
                 [panel updateDepthButton:weakButton];
@@ -1301,43 +1160,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == RTLCNoticeSection) {
-        content.text = RTLCText(@"当前使用全局设置，改动的项目会更新到当前 App 的独立设置并同步到全局。",
-            @"Global settings are active. Only the items you change will update this app's per-app settings and sync globally.",
-            @"目前使用全域設定，變動的項目會更新至目前 App 的獨立設定並同步至全域。",
-            @"グローバル設定が有効です。変更した項目のみこの App の個別設定に反映され、グローバルにも同期されます。",
-            @"전역 설정을 사용 중입니다. 변경한 항목만 이 앱의 개별 설정에 반영되고 전역 설정에도 동기화됩니다.");
-        content.textProperties.color = UIColor.secondaryLabelColor;
-        content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-        content.textProperties.numberOfLines = 0;
-        cell.contentConfiguration = content;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        RTLCCompactNoticeButton *button = [[RTLCCompactNoticeButton alloc] initWithFrame:CGRectZero];
-        UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
-        style.baseForegroundColor = UIColor.systemBlueColor;
-        style.title = RTLCText(@"编辑",
-            @"Edit",
-            @"編輯",
-            @"編集",
-            @"편집");
-        style.buttonSize = UIButtonConfigurationSizeSmall;
-        style.contentInsets = RTLCPillInsets();
-        style.titleLineBreakMode = NSLineBreakByTruncatingTail;
-        button.configuration = style;
-        button.accessibilityLabel = style.title;
-        [button addTarget:self action:@selector(acknowledgeGlobalEdit) forControlEvents:UIControlEventPrimaryActionTriggered];
-        UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        CGFloat desiredWidth = MAX(ceil(button.intrinsicContentSize.width), ceil([style.title sizeWithAttributes:@{NSFontAttributeName:font}].width) + 24);
-        CGFloat available = CGRectGetWidth(tableView.bounds) - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right;
-        CGFloat width = MIN(desiredWidth, MAX(86, floor(available * 0.48)));
-        CGFloat visualHeight = MAX(32, ceil(font.lineHeight) + 12);
-        CGFloat touchHeight = MAX(44, visualHeight);
-        UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, touchHeight)];
-        button.frame = CGRectMake(0, (touchHeight - visualHeight) / 2, width, visualHeight);
-        [accessory addSubview:button];
-        cell.accessoryView = accessory;
-        return cell;
-    }
     if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
         RTLCTimingKind kind = path.section == RTLCBehaviorSection ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle) : (self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
         [self configureTimingCell:cell kind:kind];
@@ -1488,10 +1310,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         }
         return;
     }
-    if ([self showsGlobalNotice]) {
-        [sender setOn:!sender.isOn animated:NO];
-        return;
-    }
     if (sender.tag == 0) {
         BOOL previous = self.idleRetraction;
         self.idleRetraction = sender.isOn;
@@ -1551,8 +1369,6 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:RTLCGlobalSection row:1];
         [self.tableView layoutIfNeeded];
     }];
-    if (!self.sharingEnabled || self.sharingExcluded) self.globalEditAcknowledged = NO;
-    [self refreshGlobalNotice];
 }
 - (void)performRestoreDefaults:(RTLCResetScope)scope {
     if (self.onReset && self.onReset(scope)) return;
@@ -1573,11 +1389,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 
 - (void)restoreDefaults:(UIButton *)sender {
     RTLCResetScope scope = (RTLCResetScope)(sender.tag - RTLCResetButtonTagBase);
-    if (![self showsGlobalNotice]) {
+    if (scope != RTLCResetAll || !self.sharingEnabled) {
         [self performRestoreDefaults:scope];
         return;
     }
-    if (scope != RTLCResetAll || self.presentedViewController) return;
+    if (self.presentedViewController) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCResetTitle(RTLCResetAll)
         message:RTLCText(@"这会将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
             @"This will reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' per-app settings.",
@@ -1608,7 +1424,7 @@ static char RTLCGeometryContext;
 - (NSDictionary *)readEffectiveProfile;
 - (NSDictionary *)refreshEffectiveProfile;
 - (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state;
-- (void)persistProfilePatch:(NSDictionary *)patch local:(BOOL)local;
+- (void)persistProfilePatch:(NSDictionary *)patch;
 @property(nonatomic, weak) UIWindowScene *observedScene;
 @property(nonatomic) BOOL observingDevice;
 @property(nonatomic) NSUInteger geometryGeneration;
@@ -1721,33 +1537,14 @@ static char RTLCGeometryContext;
     if (!self.usesDefaultDockHeight) profile[self.legacyHeight ? RTLCLegacyHeightKey : RTLCHeightKey] = @(self.fraction);
     return profile;
 }
-- (void)persistProfilePatch:(NSDictionary *)patch local:(BOOL)local {
-    if (!patch.count) return;
-    if (local) {
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        for (NSString *key in patch) [defaults setObject:patch[key] forKey:key];
-    }
-    if (self.usingSharedProfile) {
-        __block BOOL lastEditor = NO;
-        BOOL saved = RTLCSharedWrite(self.sharedProfileURL, ^BOOL(NSMutableDictionary *state) {
-            if (!RTLCSharedPatch(state, self.sharedAppID, patch, local)) return NO;
-            lastEditor = RTLCSharedIsLastEditor(state, self.sharedAppID);
-            return YES;
-        });
-        RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
-        if (saved && panel && panel.sharedLastEditor != lastEditor) {
-            panel.sharedLastEditor = lastEditor;
-            // Don't change cell layout inside a control action or during a slider drag.
-            __weak RTLCSettingsController *weakPanel = panel;
-            dispatch_async(dispatch_get_main_queue(), ^{ [weakPanel refreshGlobalNotice]; });
-        }
-    }
+- (void)persistProfilePatch:(NSDictionary *)patch {
+    RTLCWriteEffectivePatch(self.sharedProfileURL, self.sharedAppID, self.usingSharedProfile,
+                            NSUserDefaults.standardUserDefaults, patch);
 }
 - (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state {
     panel.sharingAvailable = self.sharedProfileURL != nil && self.sharedAppID.length > 0;
     panel.sharingEnabled = RTLCSharedEnabled(state);
     panel.sharingExcluded = RTLCSharedExcluded(state, self.sharedAppID);
-    panel.sharedLastEditor = RTLCSharedIsLastEditor(state, self.sharedAppID);
     panel.idleRetraction = self.idleRetraction;
     panel.idleDelay = self.idleDelay;
     panel.dragHold = self.dragHold;
@@ -2152,7 +1949,7 @@ static char RTLCGeometryContext;
             (fabs(oldY - CGRectGetMinY(band)) < 0.5 || fabs(oldY - CGRectGetMaxY(band)) < 0.5)) {
             self.fraction = oldY < CGRectGetMidY(band) ? 0 : 1;
             self.legacyHeight = NO;
-            [self persistProfilePatch:@{RTLCHeightKey: @(self.fraction)} local:!self.usingSharedProfile];
+            [self persistProfilePatch:@{RTLCHeightKey: @(self.fraction)}];
         }
     }
     int blocked = [self currentBlockedDockSide];
@@ -2331,7 +2128,7 @@ static char RTLCGeometryContext;
     }
     NSMutableDictionary *position = [@{RTLCSideKey: @(self.leading)} mutableCopy];
     if (CGRectGetHeight(area) > 0) position[RTLCHeightKey] = @(self.fraction);
-    [self persistProfilePatch:position local:YES];
+    [self persistProfilePatch:position];
 }
 - (void)clearPendingTap {
     self.waitingTapDeadline = 0;
@@ -2476,11 +2273,11 @@ static char RTLCGeometryContext;
         if (!overlay || overlay.doubleTapSettings == doubleTap) return;
         [overlay clearPendingTap];
         overlay.doubleTapSettings = doubleTap;
-        [overlay persistProfilePatch:@{RTLCSettingsGestureKey: @(doubleTap)} local:YES];
+        [overlay persistProfilePatch:@{RTLCSettingsGestureKey: @(doubleTap)}];
     };
     panel.onDepthChange = ^(NSInteger depth) {
         RTLCEdgeOverlay *overlay = weakOverlay;
-        [overlay persistProfilePatch:@{RTLCIdleDepthKey: @(depth)} local:YES];
+        [overlay persistProfilePatch:@{RTLCIdleDepthKey: @(depth)}];
         overlay.idleDepth = depth;
     };
     panel.onTimingChange = ^(RTLCTimingKind kind, NSInteger value) {
@@ -2501,7 +2298,7 @@ static char RTLCGeometryContext;
             overlay.settingsDouble = value;
             key = RTLCSettingsDoubleKey;
         }
-        [overlay persistProfilePatch:@{key: @(value)} local:YES];
+        [overlay persistProfilePatch:@{key: @(value)}];
     };
     panel.onSharingChange = ^BOOL(BOOL globalSwitch, BOOL enabled) {
         RTLCEdgeOverlay *overlay = weakOverlay;
@@ -2509,7 +2306,7 @@ static char RTLCGeometryContext;
         if (!overlay || !settings) return NO;
         NSDictionary *seed = [overlay currentProfileSnapshot];
         BOOL saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled, seed, overlay.sharedAppID);
+            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled, seed);
             return RTLCSharedSetExcluded(shared, overlay.sharedAppID, enabled);
         });
         if (!saved) return NO;
@@ -2534,21 +2331,16 @@ static char RTLCGeometryContext;
                     [shared removeAllObjects];
                     return YES;
                 })) return NO;
-        } else if (overlay.usingSharedProfile) {
-            // Drop only these overrides; other preferences and exclusions stay intact.
-            if (!RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-                return RTLCSharedResetKeys(shared, overlay.sharedAppID, keys);
-            })) return NO;
-        }
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        for (NSString *key in keys) [defaults removeObjectForKey:key];
+            // Full reset is the explicit exception: reset the current independent profile
+            // and discard global settings. Other apps' local settings remain untouched.
+            for (NSString *key in keys) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+        } else if (!RTLCResetEffectiveKeys(overlay.sharedProfileURL, overlay.sharedAppID, overlay.usingSharedProfile,
+                                           NSUserDefaults.standardUserDefaults, keys)) return NO;
 
         if (scope == RTLCResetPosition || scope == RTLCResetAll) overlay.landscapeFraction = NAN;
         if (scope == RTLCResetBehavior || scope == RTLCResetAll) [overlay clearPendingTap];
         if (scope == RTLCResetPosition) {
-            NSDictionary *state = [overlay refreshEffectiveProfile];
-            settings.sharedLastEditor = RTLCSharedIsLastEditor(state, overlay.sharedAppID);
-            [settings refreshGlobalNotice];
+            [overlay refreshEffectiveProfile];
             [overlay layoutIfNeeded];
             return YES;
         }
@@ -2573,7 +2365,7 @@ static char RTLCGeometryContext;
         if (active != overlay.activePercent) patch[RTLCActivePercentKey] = @(active);
         if (resting != overlay.idlePercent) patch[RTLCIdlePercentKey] = @(resting);
         if (capture != overlay.captureRequested) patch[RTLCCaptureKey] = @(capture);
-        [overlay persistProfilePatch:patch local:YES];
+        [overlay persistProfilePatch:patch];
         if (overlay.islandAvoidance != island) [overlay setNeedsLayout];
         overlay.idleRetraction = idle;
         overlay.islandAvoidance = island;

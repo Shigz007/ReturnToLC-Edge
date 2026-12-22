@@ -29,59 +29,69 @@ int main(void) {
                   attributes:nil error:NULL], "create temporary fixture");
         NSURL *url = [directory URLByAppendingPathComponent:@"shared.plist"];
         NSDictionary *appA = @{@"size": @90, @"position": @0.2};
-        NSMutableDictionary *appB = [@{@"size": @110, @"position": @0.7} mutableCopy];
+        NSDictionary *appB = @{@"size": @110, @"position": @0.7};
+        NSString *suiteA = [@"ReturnToLC-test-A-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSString *suiteB = [@"ReturnToLC-test-B-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSUserDefaults *localA = [[NSUserDefaults alloc] initWithSuiteName:suiteA];
+        NSUserDefaults *localB = [[NSUserDefaults alloc] initWithSuiteName:suiteB];
+        [localA setPersistentDomain:appA forName:suiteA];
+        [localB setPersistentDomain:appB forName:suiteB];
 
         check(!RTLCSharedEnabled(RTLCSharedRead(url)), "off by default");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, YES, appA, @"A");
+            state[@"lastEditor"] = @"legacy";
+            return RTLCSharedSetEnabled(state, YES, appA);
         }), "enable from App A");
         NSDictionary *shared = RTLCSharedRead(url);
         check(RTLCSharedApplies(shared, @"A") && RTLCSharedApplies(shared, @"B"), "both apps follow global");
         check([shared[RTLCSharedProfileKey] isEqual:appA], "seed copies chosen appearance and position");
+        check(!shared[@"lastEditor"], "obsolete editor marker cleared");
 
-        check(RTLCSharedIsLastEditor(shared, @"A") && !RTLCSharedIsLastEditor(shared, @"B"), "seeding App A owns the notice state");
-        check(!RTLCSharedIsLastEditor(@{RTLCSharedEnabledKey: @YES}, @"A"), "legacy state does not guess the editor");
-
-        NSDictionary *edit = @{@"position": @0.4};
-        [appB addEntriesFromDictionary:edit];
-        check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedPatch(state, @"B", edit, YES);
-        }), "edit in included app saves shared fields");
+        check(RTLCWriteEffectivePatch(url, @"B", YES, localB, @{@"position": @0.4}), "edit shared position from B");
         shared = RTLCSharedRead(url);
         check([shared[RTLCSharedProfileKey] isEqual:@{@"size": @90, @"position": @0.4}], "patch keeps unrelated shared fields");
-        check(RTLCSharedIsLastEditor(shared, @"B") && !RTLCSharedIsLastEditor(shared, @"A"), "successful edit transfers last editor to B");
-        NSMutableDictionary *probe = [shared mutableCopy];
-        check(RTLCSharedPatch(probe, @"A", edit, YES) && RTLCSharedIsLastEditor(probe, @"B"), "same-value edit does not transfer last editor");
-        check(RTLCSharedPatch(probe, @"A", @{@"position": @0.5}, NO) && RTLCSharedIsLastEditor(probe, @"B"), "automatic migration does not transfer last editor");
-        check(RTLCSharedResetKeys(probe, @"A", @[@"size"]) && RTLCSharedIsLastEditor(probe, @"A"), "category reset with a change transfers last editor");
-        check([appB isEqual:@{@"size": @110, @"position": @0.4}], "only explicitly edited fields affect local copy");
+        check([[localB persistentDomainForName:suiteB] isEqual:appB], "shared change never updates B local profile");
+        check([[localA persistentDomainForName:suiteA] isEqual:appA], "shared change never updates A local profile");
+        check(RTLCResetEffectiveKeys(url, @"B", YES, localB, @[@"size"]), "shared partial reset");
+        shared = RTLCSharedRead(url);
+        check([shared[RTLCSharedProfileKey] isEqual:@{@"position": @0.4}], "only selected shared category reset");
+        check([[localB persistentDomainForName:suiteB] isEqual:appB], "shared reset never updates local profile");
 
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
             return RTLCSharedSetExcluded(state, @"B", YES);
         }), "set B excluded");
         shared = RTLCSharedRead(url);
         check(RTLCSharedApplies(shared, @"A") && !RTLCSharedApplies(shared, @"B"), "other apps stay included");
-        check(!RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedPatch(state, @"B", @{@"size": @81}, YES);
-        }), "excluded app cannot edit shared copy");
+        check(!RTLCWriteEffectivePatch(url, @"B", YES, localB, @{@"size": @81}), "stale shared write cannot fall back to local");
+        check([[localB persistentDomainForName:suiteB] isEqual:appB], "failed shared write preserves local");
+        check(RTLCWriteEffectivePatch(url, @"B", NO, localB, @{@"size": @81}), "excluded B edits its local settings");
+        check([RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:shared[RTLCSharedProfileKey]], "excluded edit does not affect global");
+        check([[localB persistentDomainForName:suiteB] isEqual:@{@"size": @81, @"position": @0.7}], "excluded edit stays local");
+        check(RTLCResetEffectiveKeys(url, @"B", NO, localB, @[@"size"]), "excluded partial reset");
+        check([[localB persistentDomainForName:suiteB] isEqual:@{@"position": @0.7}], "partial reset only clears local category");
+        check([RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:shared[RTLCSharedProfileKey]], "excluded reset leaves global unchanged");
 
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, NO, @{}, @"A");
+            return RTLCSharedSetEnabled(state, NO, @{});
         }), "disable");
         shared = RTLCSharedRead(url);
         check(!RTLCSharedApplies(shared, @"A") && !RTLCSharedApplies(shared, @"B"), "global off selects local");
-        check(!shared[RTLCSharedLastEditorKey], "disabling clears last editor");
-        check([appA[@"position"] isEqual:@0.2] && [appB[@"position"] isEqual:@0.4], "each local profile remains separate");
+        check([[localA persistentDomainForName:suiteA] isEqual:appA] &&
+              [[localB persistentDomainForName:suiteB] isEqual:@{@"position": @0.7}], "local positions stay separate after disable");
+        NSDictionary *seedB = [localB persistentDomainForName:suiteB];
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
-            return RTLCSharedSetEnabled(state, YES, appB, @"B");
+            return RTLCSharedSetEnabled(state, YES, seedB);
         }), "enable again");
         shared = RTLCSharedRead(url);
-        check([shared[RTLCSharedProfileKey] isEqual:appB] && RTLCSharedExcluded(shared, @"B"), "reseed on enable; preserve exclusions");
+        check([shared[RTLCSharedProfileKey] isEqual:seedB] && RTLCSharedExcluded(shared, @"B"), "reseed on enable; preserve exclusions");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
             return RTLCSharedSetExcluded(state, @"B", NO);
         }), "rejoin from exclusion");
         check(RTLCSharedApplies(RTLCSharedRead(url), @"B"), "B follows shared again");
+        check([[localB persistentDomainForName:suiteB] isEqual:seedB], "rejoin preserves B local");
 
+        [localA removePersistentDomainForName:suiteA];
+        [localB removePersistentDomainForName:suiteB];
         check([NSFileManager.defaultManager removeItemAtURL:directory error:NULL], "remove fixture");
         puts("shared profile tests passed");
     }

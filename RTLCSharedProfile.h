@@ -6,7 +6,7 @@
 static NSString *const RTLCSharedEnabledKey = @"enabled";
 static NSString *const RTLCSharedProfileKey = @"profile";
 static NSString *const RTLCSharedExcludedKey = @"excluded";
-static NSString *const RTLCSharedLastEditorKey = @"lastEditor";
+
 
 static NSDictionary *RTLCSharedDictionary(id value) {
     return [value isKindOfClass:NSDictionary.class] ? value : @{};
@@ -24,16 +24,6 @@ static BOOL RTLCSharedExcluded(NSDictionary *state, NSString *appID) {
 
 static BOOL RTLCSharedApplies(NSDictionary *state, NSString *appID) {
     return RTLCSharedEnabled(state) && !RTLCSharedExcluded(state, appID);
-}
-
-static BOOL RTLCSharedIsLastEditor(NSDictionary *state, NSString *appID) {
-    return appID.length && RTLCSharedApplies(state, appID) &&
-           [appID isEqual:state[RTLCSharedLastEditorKey]];
-}
-
-static void RTLCSharedMarkEditor(NSMutableDictionary *state, NSString *appID) {
-    if (appID.length) state[RTLCSharedLastEditorKey] = appID;
-    else [state removeObjectForKey:RTLCSharedLastEditorKey];
 }
 
 static NSMutableDictionary *RTLCSharedRead(NSURL *url) {
@@ -57,13 +47,9 @@ static BOOL RTLCSharedWrite(NSURL *url, BOOL (^edit)(NSMutableDictionary *state)
     return wrote;
 }
 
-static BOOL RTLCSharedSetEnabled(NSMutableDictionary *state, BOOL enabled, NSDictionary *seed, NSString *appID) {
-    if (enabled && !RTLCSharedEnabled(state)) {
-        state[RTLCSharedProfileKey] = [seed copy];
-        RTLCSharedMarkEditor(state, appID);
-    } else if (!enabled) {
-        [state removeObjectForKey:RTLCSharedLastEditorKey];
-    }
+static BOOL RTLCSharedSetEnabled(NSMutableDictionary *state, BOOL enabled, NSDictionary *seed) {
+    if (enabled && !RTLCSharedEnabled(state)) state[RTLCSharedProfileKey] = [seed copy];
+    [state removeObjectForKey:@"lastEditor"]; // remove obsolete metadata on the next write
     state[RTLCSharedEnabledKey] = @(enabled);
     return YES;
 }
@@ -77,22 +63,43 @@ static BOOL RTLCSharedSetExcluded(NSMutableDictionary *state, NSString *appID, B
     return YES;
 }
 
-static BOOL RTLCSharedPatch(NSMutableDictionary *state, NSString *appID, NSDictionary *patch, BOOL userEdit) {
+static BOOL RTLCSharedPatch(NSMutableDictionary *state, NSString *appID, NSDictionary *patch) {
     if (!RTLCSharedApplies(state, appID)) return NO;
-    NSDictionary *previous = RTLCSharedDictionary(state[RTLCSharedProfileKey]);
-    NSMutableDictionary *profile = [previous mutableCopy];
+    NSMutableDictionary *profile = [RTLCSharedDictionary(state[RTLCSharedProfileKey]) mutableCopy];
     [profile addEntriesFromDictionary:patch];
     state[RTLCSharedProfileKey] = profile;
-    if (userEdit && ![profile isEqualToDictionary:previous]) RTLCSharedMarkEditor(state, appID);
+    [state removeObjectForKey:@"lastEditor"];
     return YES;
 }
 
 static BOOL RTLCSharedResetKeys(NSMutableDictionary *state, NSString *appID, NSArray<NSString *> *keys) {
     if (!RTLCSharedApplies(state, appID)) return NO;
     NSMutableDictionary *profile = [RTLCSharedDictionary(state[RTLCSharedProfileKey]) mutableCopy];
-    NSUInteger previousCount = profile.count;
     [profile removeObjectsForKeys:keys];
     state[RTLCSharedProfileKey] = profile;
-    if (profile.count != previousCount) RTLCSharedMarkEditor(state, appID);
+    [state removeObjectForKey:@"lastEditor"];
+    return YES;
+}
+
+// Writes target only the effective profile. A failed shared write never falls back
+// to local defaults, which would silently change the independent profile.
+static BOOL RTLCWriteEffectivePatch(NSURL *url, NSString *appID, BOOL usingShared,
+                                     NSUserDefaults *local, NSDictionary *patch) {
+    if (!patch.count) return YES;
+    if (usingShared) return RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+        return RTLCSharedPatch(state, appID, patch);
+    });
+    if (!local) return NO;
+    for (NSString *key in patch) [local setObject:patch[key] forKey:key];
+    return YES;
+}
+
+static BOOL RTLCResetEffectiveKeys(NSURL *url, NSString *appID, BOOL usingShared,
+                                     NSUserDefaults *local, NSArray<NSString *> *keys) {
+    if (usingShared) return RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+        return RTLCSharedResetKeys(state, appID, keys);
+    });
+    if (!local) return NO;
+    for (NSString *key in keys) [local removeObjectForKey:key];
     return YES;
 }
