@@ -471,8 +471,6 @@ static NSString *RTLCTimingValue(NSInteger value) {
 
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued, appearanceTracking;
-@property(nonatomic) BOOL shadowPreviewAvailable, shadowPreviewEnabled;
-@property(nonatomic, copy) void (^onShadowPreviewChange)(BOOL enabled);
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded, sharingHasProfile;
 @property(nonatomic, copy) BOOL (^onSync)(BOOL usingGlobal);
@@ -508,7 +506,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
-    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCShadowPreviewSection, RTLCSectionCount
+    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
 };
 
 static const NSInteger RTLCResetButtonTagBase = 400;
@@ -573,7 +571,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
             @"全域設定",
             @"グローバル設定",
             @"전역 설정");
-    if (section == RTLCShadowPreviewSection) return RTLCText(@"外观测试", @"Appearance Test", @"外觀測試", @"外観テスト", @"외관 테스트");
     if (section == RTLCCaptureSection) return RTLCText(@"实验性",
             @"Experimental",
             @"實驗性",
@@ -591,7 +588,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     header.contentConfiguration = style;
     return header;
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.shadowPreviewAvailable ? RTLCSectionCount : RTLCShadowPreviewSection; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RTLCSectionCount; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == RTLCGlobalSection) return self.sharingAvailable ? (self.sharingEnabled ? 3 : 2) : 1;
     if (section == RTLCBehaviorSection) return self.idleRetraction ? 5 : 3;
@@ -600,12 +597,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     return section == RTLCAppearanceSection ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
-    if (section == RTLCShadowPreviewSection) return RTLCText(
-        @"仅用于临时对比，不保存。开启截屏和录屏隐藏时，阴影仍会隐藏。",
-        @"For temporary comparison only. Not saved. The shadow stays hidden while capture hiding is active.",
-        @"僅用於暫時對比，不儲存。開啟截圖和螢幕錄影隱藏時，陰影仍會隱藏。",
-        @"一時的な比較用で、保存しません。キャプチャ時の非表示が有効な間は影も非表示になります。",
-        @"임시 비교용이며 저장되지 않습니다. 화면 캡처 숨기기가 활성화된 동안 그림자는 숨겨집니다.");
     if (section == RTLCAppearanceSection) return RTLCText(@"点击右侧百分比可精确输入。静止上限跟随活跃值，但不会覆盖你原本的静止值。",
             @"Tap a percentage on the right to enter an exact value. The idle limit follows the active value without overwriting your original idle value.",
             @"點一下右側百分比可精確輸入。靜止上限跟隨活躍值，但不會覆蓋你原本的靜止值。",
@@ -1360,17 +1351,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == RTLCShadowPreviewSection) {
-        content.text = RTLCText(@"额外阴影（仅测试）", @"Additional Shadow (Test)", @"額外陰影（僅測試）", @"追加の影（テスト）", @"추가 그림자 (테스트)");
-        UISwitch *toggle = [UISwitch new];
-        toggle.on = self.shadowPreviewEnabled;
-        toggle.accessibilityLabel = content.text;
-        [toggle addTarget:self action:@selector(changeShadowPreview:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = toggle;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        cell.contentConfiguration = content;
-        return cell;
-    }
     if ([path isEqual:[self syncRowPath]]) {
         content.text = [self syncTitleForGlobal:[self usesGlobalSettings]];
         content.textProperties.color = self.sharingAvailable ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
@@ -1528,10 +1508,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     }
     cell.contentConfiguration = content;
     return cell;
-}
-- (void)changeShadowPreview:(UISwitch *)sender {
-    self.shadowPreviewEnabled = sender.isOn;
-    if (self.onShadowPreviewChange) self.onShadowPreviewChange(sender.isOn);
 }
 - (void)changeSwitch:(UISwitch *)sender {
     if (sender.tag >= 3) {
@@ -1876,11 +1852,10 @@ static char RTLCGeometryContext;
         _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
         _glass.clipsToBounds = YES;
     }
-    // The native glass keeps its own optics. The extra carrier shadow is
-    // off by default in modern design and enabled only for the test switch.
+    // The two materials share the same carrier shadow; native glass retains its own optics.
     _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
     _carrier.layer.shadowRadius = 2.5;
-    _carrier.layer.shadowOpacity = _usesNativeGlass ? 0 : 0.22;
+    _carrier.layer.shadowOpacity = 0.22;
     _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
                                                             cornerRadius:RTLCFineSizeWidth(self.sizePercent) / 2].CGPath;
     _originalShadowOpacity = _carrier.layer.shadowOpacity;
@@ -1954,7 +1929,6 @@ static char RTLCGeometryContext;
 // Keep the supplemental shadow pointing inward as the carrier crosses the screen.
 - (void)moveCarrierToCenter:(CGPoint)center {
     self.carrier.center = center;
-    if (self.usesNativeGlass && self.originalShadowOpacity <= 0) return;
     CGRect area = [self safeMovementArea];
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
@@ -2570,18 +2544,6 @@ static char RTLCGeometryContext;
     [self applyProfileToPanel:panel state:state];
     __weak RTLCEdgeOverlay *weakOverlay = self;
     __weak RTLCSettingsController *weakPanel = panel;
-    panel.shadowPreviewAvailable = self.usesNativeGlass;
-    panel.shadowPreviewEnabled = self.originalShadowOpacity > 0;
-    panel.onShadowPreviewChange = ^(BOOL enabled) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay || !overlay.usesNativeGlass) return;
-        // Temporary process-local comparison; no shared or per-app setting changes.
-        overlay.originalShadowOpacity = enabled ? 0.22 : 0;
-        [UIView performWithoutAnimation:^{
-            [overlay moveCarrierToCenter:overlay.carrier.center];
-            overlay.carrier.layer.shadowOpacity = overlay.captureCanvas ? 0 : overlay.originalShadowOpacity;
-        }];
-    };
     NSUInteger generation = ++self.settingsGeneration;
     self.settingsClosing = NO;
     self.closingTapTracking = NO;
