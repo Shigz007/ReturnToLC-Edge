@@ -368,7 +368,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
-@property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
+@property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued, appearanceTracking;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
 @property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded, sharingHasProfile;
 @property(nonatomic, copy) BOOL (^onSync)(BOOL usingGlobal);
@@ -853,19 +853,28 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
+    self.appearanceTracking = NO;
+    BOOL needsCommit = YES;
     if (!slider.ignoresTrackingUntilNewTouch) {
         if (slider.tag == 101) self.followingActiveSlider = NO;
+        // The capped idle knob's early return does not call commitSettings.
+        needsCommit = slider.tag == 102 &&
+            RTLCFinePercent(RTLCIdlePercentFromFraction(slider.value), RTLCFineOpacityMin, (int)self.activePercent) == [self appearancePercent:2];
         [self applySlider:slider settle:YES];
         if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
     }
+    if (needsCommit) [self commitSettings];
 }
 - (void)cancelAppearance:(UISlider *)slider {
+    self.appearanceTracking = NO;
     if (slider.tag == 101) {
         self.followingActiveSlider = NO;
         [self updateAppearanceControls:2 synchronizeSlider:YES];
     }
+    [self commitSettings];
 }
 - (void)startAppearance:(RTLCSettingsSlider *)slider {
+    self.appearanceTracking = YES;
     [self.view endEditing:YES];
     if (@available(iOS 26.0, *)) {
         double raw = slider.tag == 102 ? fmin(self.activePercent, RTLCIdlePercentFromFraction(slider.value)) : slider.value;
@@ -1647,6 +1656,7 @@ static char RTLCGeometryContext;
     panel.idlePercent = self.idlePercent;
     [panel updateCaptureStatus:self.captureStatus];
     panel.previewIdle = NO;
+    panel.appearanceTracking = NO;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
@@ -2091,30 +2101,30 @@ static char RTLCGeometryContext;
 }
 - (BOOL)accessSettings:(UIAccessibilityCustomAction *)action { return [self openSettings]; }
 
+- (BOOL)settingsAppearanceTracking {
+    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
+    return panel.appearanceTracking;
+}
 - (void)wake {
     if (self.suspended || !self.window) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rest) object:nil];
     NSInteger idle = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
-    CGFloat opacity = (self.settingsPanel && self.previewIdle ? idle : self.activePercent) / 100.0;
+    CGFloat opacity = (self.settingsPanel && self.previewIdle && !self.tracking ? idle : self.activePercent) / 100.0;
     void (^apply)(void) = ^{
         if (!self.tracking && !CGAffineTransformIsIdentity(self.carrier.transform))
             self.carrier.transform = CGAffineTransformIdentity;
         if (fabs(self.carrier.alpha - opacity) > 0.0001) self.carrier.alpha = opacity;
         if (self.edgeHighlight.alpha != 1) self.edgeHighlight.alpha = 1;
     };
-    if (self.settingsPanel) {
-        [UIView performWithoutAnimation:apply];
-        return;
-    }
-    if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
+    if (self.settingsPanel || UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
     else [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
-    if (!self.tracking && (self.idleRetraction || idle < self.activePercent)) {
+    if (!self.tracking && ![self settingsAppearanceTracking] && (self.idleRetraction || idle < self.activePercent)) {
         NSTimeInterval delay = (self.idleRetraction ? self.idleDelay : RTLCTimingDefault(RTLCTimingIdle)) / 100.0;
         [self performSelector:@selector(rest) withObject:nil afterDelay:delay];
     }
 }
 - (void)rest {
-    if (self.settingsPanel || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
+    if ([self settingsAppearanceTracking] || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
     BOOL leading = [self visibleDockLeading];
     CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
@@ -2262,6 +2272,10 @@ static char RTLCGeometryContext;
     if (touch.state == UIGestureRecognizerStateBegan) {
         if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
         self.settingsTouchTracking = self.settingsPanel != nil;
+        if (self.settingsPanel) {
+            self.previewIdle = NO;
+            ((RTLCSettingsController *)self.settingsPanel.topViewController).previewIdle = NO;
+        }
         BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
         g.settingsDuration = self.settingsHold / 100.0;
         g.holdDuration = self.dragHold / 100.0;
@@ -2386,6 +2400,7 @@ static char RTLCGeometryContext;
         RTLCEdgeOverlay *overlay = weakOverlay;
         [overlay persistProfilePatch:@{RTLCIdleDepthKey: @(depth)}];
         overlay.idleDepth = depth;
+        [overlay wake];
     };
     panel.onTimingChange = ^(RTLCTimingKind kind, NSInteger value) {
         RTLCEdgeOverlay *overlay = weakOverlay;
@@ -2406,6 +2421,7 @@ static char RTLCGeometryContext;
             key = RTLCSettingsDoubleKey;
         }
         [overlay persistProfilePatch:@{key: @(value)}];
+        if (kind == RTLCTimingIdle) [overlay wake];
     };
     panel.onSharingChange = ^BOOL(BOOL globalSwitch, BOOL enabled) {
         RTLCEdgeOverlay *overlay = weakOverlay;
