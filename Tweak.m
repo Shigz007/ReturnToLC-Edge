@@ -2520,15 +2520,13 @@ static char RTLCGeometryContext;
         !self.window || !RTLCIsGuestApp()) return;
     if (self.settingsPanel) {
         if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
-        // The visible key is live during settings. Close the sheet first and then
-        // dispatch exactly one return; feedback belongs to the initiating tap.
-        self.returnAfterSettings = YES;
-        if (feedback) [self.tapFeedback impactOccurred];
-        if (!self.settingsClosing) {
-            RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
-            [panel closeSettings];
+        // A committed manual dismissal still queues a single return. A stable
+        // settings sheet does not need to dismiss before opening the return URL.
+        if (self.settingsClosing) {
+            self.returnAfterSettings = YES;
+            if (feedback) [self.tapFeedback impactOccurred];
+            return;
         }
-        return;
     }
     self.opening = YES;
     NSUInteger request = ++self.requestID;
