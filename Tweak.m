@@ -140,6 +140,17 @@ static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
 }
 static NSDirectionalEdgeInsets RTLCPillInsets(void) { return NSDirectionalEdgeInsetsMake(6, 12, 6, 12); }
 static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
+// Use the same native 0...1 range for all three appearance sliders.
+// Persisted/display values remain whole percentages.
+static float RTLCAppearanceSliderFraction(NSInteger row, double percent) {
+    if (row != 0) return RTLCIdleFraction(percent);
+    return (float)((fmin(RTLCFineSizeMax, fmax(RTLCFineSizeMin, percent)) - RTLCFineSizeMin)
+                   / (RTLCFineSizeMax - RTLCFineSizeMin));
+}
+static double RTLCAppearanceSliderPercent(NSInteger row, double fraction) {
+    if (row != 0) return RTLCIdlePercentFromFraction(fraction);
+    return RTLCFineSizeMin + (RTLCFineSizeMax - RTLCFineSizeMin) * fmin(1.0, fmax(0.0, fraction));
+}
 static NSAttributedString *RTLCPercentTitle(NSString *value) {
     UIFont *font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
     return [[NSAttributedString alloc] initWithString:value attributes:@{NSFontAttributeName:font}];
@@ -955,7 +966,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
     UIButton *number = (UIButton *)[self.tableView viewWithTag:200 + row];
     if (row == 2 && !self.followingActiveSlider) [self configureIdleRange:slider activePercent:self.activePercent];
-    float display = row == 2 ? RTLCIdleFraction(value) : value;
+    float display = RTLCAppearanceSliderFraction(row, value);
     if (sync && slider && fabsf(slider.value - display) > 0.0001f)
         [slider setValue:display animated:NO];
     NSString *formatted = RTLCPercent((int)value);
@@ -981,7 +992,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 }
 - (void)applySlider:(UISlider *)slider settle:(BOOL)settle {
     NSInteger row = slider.tag - 100;
-    double raw = row == 2 ? RTLCIdlePercentFromFraction(slider.value) : slider.value;
+    double raw = RTLCAppearanceSliderPercent(row, slider.value);
     if (row == 2 && RTLCFinePercent(raw, RTLCFineOpacityMin, (int)self.activePercent) == [self appearancePercent:2]) {
         // Touching an already capped knob must not overwrite the stored preference.
         if (settle || raw > self.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
@@ -1012,7 +1023,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if (slider.ignoresTrackingUntilNewTouch) return;
     if (@available(iOS 26.0, *)) {
         if (slider.isTracking) {
-            double raw = slider.tag == 102 ? RTLCIdlePercentFromFraction(slider.value) : slider.value;
+            double raw = RTLCAppearanceSliderPercent(slider.tag - 100, slider.value);
             double limit = slider.tag == 102 ? self.activePercent : RTLCFineOpacityMax;
             if (slider.tag == 102) raw = fmin(raw, limit);
             RTLCSliderTickFeedback tick = slider.tickFeedback;
@@ -1024,7 +1035,8 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
             }
         }
     }
-    if (slider.tag == 101 && self.followingActiveSlider) [self previewLinkedIdleThumb:slider.value];
+    if (slider.tag == 101 && self.followingActiveSlider)
+        [self previewLinkedIdleThumb:(float)RTLCAppearanceSliderPercent(1, slider.value)];
     [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
@@ -1052,7 +1064,8 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     self.appearanceTracking = YES;
     [self.view endEditing:YES];
     if (@available(iOS 26.0, *)) {
-        double raw = slider.tag == 102 ? fmin(self.activePercent, RTLCIdlePercentFromFraction(slider.value)) : slider.value;
+        double raw = RTLCAppearanceSliderPercent(slider.tag - 100, slider.value);
+        if (slider.tag == 102) raw = fmin(self.activePercent, raw);
         slider.tickFeedback = (RTLCSliderTickFeedback){raw, 0};
         if (!self.sliderFeedback) self.sliderFeedback = [UISelectionFeedbackGenerator new];
         [self.sliderFeedback prepare];
@@ -1098,25 +1111,18 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     RTLCSettingsSlider *slider = [RTLCSettingsSlider new];
     slider.exclusiveTouch = NO;
     slider.tag = 100 + row;
-    slider.minimumValue = row == 0 ? RTLCFineSizeMin : row == 1 ? RTLCFineOpacityMin : 0;
-    slider.maximumValue = row == 0 ? RTLCFineSizeMax : row == 1 ? RTLCFineOpacityMax : 1;
+    slider.minimumValue = 0;
+    slider.maximumValue = 1;
     slider.continuous = YES;
     if (@available(iOS 26.0, *)) {
-        // UIKit's visual tick configuration may introduce magnetic
-        // detents even when intermediate values are allowed. Keep
-        // continuous native sliders and deliver 10% haptics separately.
-        if (row == 2) {
-            // Preserve the enabled range on the full idle-opacity track,
-            // without adding any actual ticks or detents.
-            UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithTicks:@[]];
-            track.allowsTickValuesOnly = NO;
-            slider.trackConfiguration = track;
-        } else {
-            slider.trackConfiguration = nil;
-        }
+        // Match the working continuous idle slider: explicit normalized
+        // configuration, no native detents, and separate 10% haptics.
+        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithTicks:@[]];
+        track.allowsTickValuesOnly = NO;
+        slider.trackConfiguration = track;
     }
     if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
-    slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
+    slider.value = RTLCAppearanceSliderFraction(row, [self appearancePercent:row]);
     slider.accessibilityLabel = [self appearanceName:row];
     slider.accessibilityValue = RTLCPercent((int)[self appearancePercent:row]);
     [slider addTarget:self action:@selector(startAppearance:) forControlEvents:UIControlEventTouchDown];
@@ -1128,7 +1134,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 }
 - (void)resetVisibleAppearanceSlider:(NSInteger)row {
     RTLCSettingsSlider *slider = (RTLCSettingsSlider *)[self.tableView viewWithTag:100 + row];
-    const float target = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
+    const float target = RTLCAppearanceSliderFraction(row, [self appearancePercent:row]);
     if (!slider || (!slider.isTracking && fabsf(slider.value - target) <= 0.0001f)) return;
     UIView *parent = slider.superview;
     if (![parent isKindOfClass:UIStackView.class]) return;
