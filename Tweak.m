@@ -1759,7 +1759,7 @@ static char RTLCGeometryContext;
 @property(nonatomic, weak) UIWindowScene *observedScene;
 @property(nonatomic) BOOL observingDevice;
 @property(nonatomic) NSUInteger geometryGeneration;
-@property(nonatomic, strong) UIView *carrier;
+@property(nonatomic, strong) UIView *carrier, *legacyMaterial;
 @property(nonatomic, strong) CALayer *shadowLayer;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic) BOOL usesNativeGlass;
@@ -1779,7 +1779,6 @@ static char RTLCGeometryContext;
 @property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
 @property(nonatomic) BOOL previewIdle;
 @property(nonatomic) RTLCCaptureStatus captureStatus;
-@property(nonatomic) CGFloat originalShadowOpacity;
 @property(nonatomic, strong) RTLCCaptureField *captureField;
 @property(nonatomic, weak) UIView *captureCanvas;
 @property(nonatomic) BOOL legacyHeight;
@@ -1963,6 +1962,12 @@ static char RTLCGeometryContext;
     // Native Liquid Glass provides its own optics. Only traditional blur
     // receives the ordinary, unmasked supplemental shadow.
     if (!_usesNativeGlass) {
+        // A single visual host keeps blur, outline and shadow together when
+        // reparented into the optional secure capture canvas.
+        _legacyMaterial = [[UIView alloc] initWithFrame:_carrier.bounds];
+        _legacyMaterial.backgroundColor = UIColor.clearColor;
+        _legacyMaterial.clipsToBounds = NO;
+        [_carrier addSubview:_legacyMaterial];
         _shadowLayer = [CALayer layer];
         _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
         _shadowLayer.shadowRadius = 2.5;
@@ -1970,8 +1975,7 @@ static char RTLCGeometryContext;
         _shadowLayer.shadowOffset = CGSizeZero;
         _shadowLayer.shouldRasterize = YES;
         _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
-        _originalShadowOpacity = _shadowLayer.shadowOpacity;
-        [_carrier.layer insertSublayer:_shadowLayer atIndex:0];
+        [_legacyMaterial.layer insertSublayer:_shadowLayer atIndex:0];
         [self updateShadowGeometry];
     }
     _glass.frame = _carrier.bounds;
@@ -1983,7 +1987,7 @@ static char RTLCGeometryContext;
     }
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     _settingsFeedback = [UISelectionFeedbackGenerator new];
-    [_carrier addSubview:_glass];
+    [(_legacyMaterial ?: _carrier) addSubview:_glass];
     // Liquid Glass supplies its own contour. Use the adaptive separator only
     // when using the traditional material, including compatibility hosts.
     if (!_usesNativeGlass) {
@@ -2200,12 +2204,16 @@ static char RTLCGeometryContext;
         self.carrier.bounds = bounds;
         [self updateShadowGeometry];
         [self moveCarrierToCenter:self.carrier.center];
+        if (self.legacyMaterial) {
+            self.legacyMaterial.bounds = bounds;
+            self.glass.frame = bounds;
+        }
         if (self.captureField) {
-            self.captureField.frame = bounds;
+            self.captureField.frame = [self captureFieldFrame];
             [self.captureField setNeedsLayout];
             [self.captureField layoutIfNeeded];
         } else {
-            self.glass.frame = bounds;
+            (self.legacyMaterial ?: self.glass).frame = bounds;
         }
         if (!self.usesNativeGlass) {
             self.glass.layer.cornerRadius = width / 2;
@@ -2267,18 +2275,20 @@ static char RTLCGeometryContext;
     if (panel) [panel updateCaptureStatus:status];
 }
 
+// Leave room for the whole legacy shadow, including the inward offset,
+// and for any inset UIKit applies to the secure text canvas.
+- (CGRect)captureFieldFrame {
+    return self.legacyMaterial ? CGRectInset(self.carrier.bounds, -24, -24) : self.carrier.bounds;
+}
 - (void)restorePlainAppearance {
-    if (!self.captureField && self.glass.superview == self.carrier) return;
+    UIView *material = self.legacyMaterial ?: self.glass;
+    if (!self.captureField && material.superview == self.carrier) return;
     [UIView performWithoutAnimation:^{
-        if (self.glass.superview != self.carrier) [self.carrier addSubview:self.glass];
-        self.glass.frame = self.carrier.bounds;
+        if (material.superview != self.carrier) [self.carrier addSubview:material];
+        material.frame = self.carrier.bounds;
         [self.captureField removeFromSuperview];
         self.captureCanvas = nil;
         self.captureField = nil;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        self.shadowLayer.shadowOpacity = self.originalShadowOpacity;
-        [CATransaction commit];
     }];
 }
 
@@ -2287,9 +2297,12 @@ static char RTLCGeometryContext;
         canvas.hidden || canvas.alpha < 0.99 || !self.captureField.isSecureTextEntry) return NO;
     CGRect box = [canvas convertRect:self.carrier.bounds fromView:self.carrier];
     CGRect rect = canvas.bounds;
+    // Validate room for the shadow as well as the face. If unavailable,
+    // keep the normal full appearance and report that hiding failed.
+    CGRect required = self.legacyMaterial ? CGRectInset(box, -12, -12) : box;
     if (!RTLCCaptureFits(CGRectGetMinX(rect), CGRectGetMinY(rect), CGRectGetWidth(rect),
-                         CGRectGetHeight(rect), CGRectGetMinX(box), CGRectGetMinY(box),
-                         CGRectGetWidth(box), CGRectGetHeight(box))) return NO;
+                         CGRectGetHeight(rect), CGRectGetMinX(required), CGRectGetMinY(required),
+                         CGRectGetWidth(required), CGRectGetHeight(required))) return NO;
     if (placement) *placement = box;
     return YES;
 }
@@ -2303,9 +2316,10 @@ static char RTLCGeometryContext;
     if (self.tracking || self.suspended) return;
 
     CGRect placement;
+    UIView *material = self.legacyMaterial ?: self.glass;
     UIView *canvas = self.captureCanvas;
-    if (canvas && self.glass.superview == canvas && [self captureCanvas:canvas fitsRect:&placement]) {
-        if (!CGRectEqualToRect(self.glass.frame, placement)) self.glass.frame = placement;
+    if (canvas && material.superview == canvas && [self captureCanvas:canvas fitsRect:&placement]) {
+        if (!CGRectEqualToRect(material.frame, placement)) material.frame = placement;
         return;
     }
     [self restorePlainAppearance];
@@ -2317,7 +2331,7 @@ static char RTLCGeometryContext;
     self.captureAttempted = YES;
     BOOL mounted = NO;
     @try {
-        RTLCCaptureField *field = [[RTLCCaptureField alloc] initWithFrame:self.carrier.bounds];
+        RTLCCaptureField *field = [[RTLCCaptureField alloc] initWithFrame:[self captureFieldFrame]];
         field.borderStyle = UITextBorderStyleNone;
         field.backgroundColor = UIColor.clearColor;
         field.opaque = NO;
@@ -2325,7 +2339,7 @@ static char RTLCGeometryContext;
         field.accessibilityElementsHidden = YES;
         field.secureTextEntry = YES;
         self.captureField = field;
-        [self.carrier insertSubview:field belowSubview:self.glass];
+        [self.carrier insertSubview:field belowSubview:material];
         [field setNeedsLayout];
         [field layoutIfNeeded];
 
@@ -2333,13 +2347,8 @@ static char RTLCGeometryContext;
             if (![NSStringFromClass(candidate.class) isEqualToString:@"_UITextLayoutCanvasView"] ||
                 ![self captureCanvas:candidate fitsRect:&placement]) continue;
             [UIView performWithoutAnimation:^{
-                [candidate addSubview:self.glass];
-                self.glass.frame = placement;
-                // The carrier shadow sits outside the secure layer.
-                [CATransaction begin];
-                [CATransaction setDisableActions:YES];
-                self.shadowLayer.shadowOpacity = 0;
-                [CATransaction commit];
+                [candidate addSubview:material];
+                material.frame = placement;
             }];
             self.captureCanvas = candidate;
             mounted = YES;
