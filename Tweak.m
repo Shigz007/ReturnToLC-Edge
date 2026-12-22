@@ -2536,18 +2536,20 @@ static char RTLCGeometryContext;
     self.settingsPanel = nav;
     [self wake];
     if (feedback) [self.settingsFeedback selectionChanged];
-    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:^{
+    void (^checkSettingsOverlayOrder)(void) = ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
         if (!overlay || overlay.settingsGeneration != generation || overlay.settingsClosing ||
             overlay.settingsPanel != nav || overlay.suspended) return;
         UIWindow *hostWindow = overlay.window;
-        // UIKit may finish inserting its sheet/dimming views after the window
-        // notifications. Restore the existing key's sibling order once, without
-        // recreating the interactive glass effect or adding a second window.
-        if (hostWindow && overlay.superview == hostWindow && hostWindow.subviews.lastObject != overlay)
+        if (hostWindow && overlay.superview == hostWindow && hostWindow.subviews.lastObject != overlay) {
             [hostWindow bringSubviewToFront:overlay];
-        [overlay setNeedsLayout];
-    }];
+            [overlay setNeedsLayout];
+        }
+    };
+    // Check as soon as UIKit accepts the presentation request, then again when
+    // the transition completes in case it inserted additional siblings later.
+    [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:checkSettingsOverlayOrder];
+    checkSettingsOverlayOrder();
     return YES;
 }
 - (void)returnToLC { [self returnToLCWithFeedback:YES]; }
