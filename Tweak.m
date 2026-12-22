@@ -367,6 +367,58 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 @end
 
+// Keep timing row geometry in the cell's own layout margins, rather than
+// relying on the SDK-dependent accessory-view reservation.
+@interface RTLCTimingCell : UITableViewCell
+@property(nonatomic, strong) UILabel *timingLabel, *unitLabel;
+@property(nonatomic, strong) UIButton *valueButton;
+@end
+
+@implementation RTLCTimingCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
+    if (!(self = [super initWithStyle:style reuseIdentifier:identifier])) return nil;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    _timingLabel = [UILabel new];
+    _timingLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _timingLabel.adjustsFontForContentSizeCategory = YES;
+    _timingLabel.textColor = UIColor.labelColor;
+    _timingLabel.numberOfLines = 0;
+    _timingLabel.isAccessibilityElement = NO; // the value button announces the title and value
+    [_timingLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [_timingLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    _valueButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _valueButton.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    [_valueButton setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_valueButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    _unitLabel = [UILabel new];
+    _unitLabel.text = RTLCText(@"秒", @"s", @"秒", @"秒", @"초");
+    _unitLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    _unitLabel.adjustsFontForContentSizeCategory = YES;
+    _unitLabel.textColor = UIColor.secondaryLabelColor;
+    _unitLabel.isAccessibilityElement = NO;
+    [_unitLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_unitLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *value = [[UIStackView alloc] initWithArrangedSubviews:@[_valueButton, _unitLabel]];
+    value.alignment = UIStackViewAlignmentCenter;
+    value.spacing = 5;
+    [value setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [value setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_timingLabel, value]];
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 8;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.contentView addSubview:row];
+    UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:margins.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor]
+    ]];
+    return self;
+}
+@end
+
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued, appearanceTracking;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
@@ -1047,27 +1099,10 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     return kind == RTLCTimingIdle ? self.idleDelay : kind == RTLCTimingHold ? self.settingsHold : kind == RTLCTimingDrag ? self.dragHold : self.settingsDouble;
 }
 - (void)configureTimingCell:(UITableViewCell *)cell kind:(RTLCTimingKind)kind {
-    if (!cell) return;
-    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    content.text = RTLCTimingTitle(kind);
-    cell.contentConfiguration = content;
-    UIStackView *accessory = [cell.accessoryView isKindOfClass:UIStackView.class] ? (UIStackView *)cell.accessoryView : nil;
-    UIButton *chip = (UIButton *)accessory.arrangedSubviews.firstObject;
-    if (!accessory) {
-        chip = [UIButton buttonWithType:UIButtonTypeSystem];
-        chip.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
-        [chip addTarget:self action:@selector(openTimingPicker:) forControlEvents:UIControlEventPrimaryActionTriggered];
-        UILabel *unit = [UILabel new];
-        unit.text = RTLCText(@"秒", @"s", @"秒", @"秒", @"초");
-        unit.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-        unit.adjustsFontForContentSizeCategory = YES;
-        unit.textColor = UIColor.secondaryLabelColor;
-        unit.isAccessibilityElement = NO;
-        accessory = [[UIStackView alloc] initWithArrangedSubviews:@[chip, unit]];
-        accessory.alignment = UIStackViewAlignmentCenter;
-        accessory.spacing = 5;
-        cell.accessoryView = accessory;
-    }
+    if (![cell isKindOfClass:RTLCTimingCell.class]) return;
+    RTLCTimingCell *timing = (RTLCTimingCell *)cell;
+    timing.timingLabel.text = RTLCTimingTitle(kind);
+    UIButton *chip = timing.valueButton;
     NSInteger value = [self valueForTimingKind:kind];
     UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
                     scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular]];
@@ -1080,10 +1115,8 @@ static const NSInteger RTLCResetButtonTagBase = 400;
                                                           attributes:@{NSFontAttributeName: font}];
     chip.configuration = style;
     chip.tag = kind;
-    chip.accessibilityLabel = content.text;
+    chip.accessibilityLabel = timing.timingLabel.text;
     chip.accessibilityValue = RTLCTimingValue(value);
-    CGSize intrinsic = [accessory systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
-    accessory.bounds = CGRectMake(0, 0, ceil(intrinsic.width), ceil(intrinsic.height));
     [cell setNeedsLayout];
 }
 - (void)refreshTimingRows {
@@ -1139,19 +1172,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
-    if ([path isEqual:[self syncRowPath]]) return self.sharingAvailable ? path : nil;
-    BOOL timing = (path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1);
-    return timing ? path : nil;
+    return [path isEqual:[self syncRowPath]] && self.sharingAvailable ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if ([path isEqual:[self syncRowPath]]) {
-        [self confirmProfileSync];
-        return;
-    }
-    UITableViewCell *cell = [tableView cellForRowAtIndexPath:path];
-    UIStackView *accessory = [cell.accessoryView isKindOfClass:UIStackView.class] ? (UIStackView *)cell.accessoryView : nil;
-    [self openTimingPicker:(UIButton *)accessory.arrangedSubviews.firstObject];
+    if ([path isEqual:[self syncRowPath]]) [self confirmProfileSync];
 }
 - (void)openTimingPicker:(UIButton *)chip {
     if (!chip.window || self.presentedViewController) return;
@@ -1244,8 +1269,10 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     }
     if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
         RTLCTimingKind kind = path.section == RTLCBehaviorSection ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle) : (self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
-        [self configureTimingCell:cell kind:kind];
-        return cell;
+        RTLCTimingCell *timing = [[RTLCTimingCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        [timing.valueButton addTarget:self action:@selector(openTimingPicker:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        [self configureTimingCell:timing kind:kind];
+        return timing;
     }
     BOOL depthRow = path.section == RTLCBehaviorSection && path.row == 4;
     if (depthRow || (path.section == RTLCEntrySection && path.row == 0)) {
@@ -1267,12 +1294,24 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
         style.baseForegroundColor = UIColor.secondaryLabelColor;
         style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
+        if (@available(iOS 16.0, *)) {
+            style.indicator = UIButtonConfigurationIndicatorPopup;
+        } else {
+            // iOS 15 predates the public indicator configuration. Keep the
+            // native menu but display its indicator with a system symbol.
+            style.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"
+                                      withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightMedium]];
+            style.imagePlacement = NSDirectionalRectEdgeTrailing;
+            style.imagePadding = 6;
+        }
         mode.configuration = style;
         mode.tintColor = UIColor.secondaryLabelColor;
         mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
         mode.titleLabel.adjustsFontForContentSizeCategory = YES;
         mode.showsMenuAsPrimaryAction = YES;
-        mode.changesSelectionAsPrimaryAction = YES;
+        if (@available(iOS 16.0, *)) mode.changesSelectionAsPrimaryAction = YES;
+        // On iOS 15 the selected UIAction and visible title are maintained by
+        // our menu handlers, avoiding a duplicate automatic indicator.
         mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
         mode.accessibilityLabel = content.text;
         if (depthRow) [self updateDepthButton:mode];
