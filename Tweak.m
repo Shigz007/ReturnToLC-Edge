@@ -1768,10 +1768,8 @@ static char RTLCGeometryContext;
 @property(nonatomic) BOOL observingDevice;
 @property(nonatomic) NSUInteger geometryGeneration;
 @property(nonatomic, strong) UIView *carrier, *legacyMaterial;
-@property(nonatomic, strong) CALayer *shadowLayer;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic) BOOL usesNativeGlass;
-@property(nonatomic, strong) UIView *edgeHighlight;
 @property(nonatomic) BOOL leading;
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) int blockedDockSide;
@@ -1893,24 +1891,12 @@ static char RTLCGeometryContext;
     panel.appearanceTracking = NO;
 }
 - (void)updateLegacyOutlineColor {
-    if (self.usesNativeGlass || !self.edgeHighlight) return;
+    if (self.usesNativeGlass || !self.glass) return;
     UIColor *stroke = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.edgeHighlight.layer.borderColor = stroke.CGColor;
-    [CATransaction commit];
-}
-
-// Draw one border on the full capsule bounds. CALayer's border is
-// drawn inside the edge; there is no extra inset or independent opacity.
-- (void)updateLegacyOutlineGeometry {
-    if (self.usesNativeGlass || !self.edgeHighlight) return;
-    CGRect bounds = self.glass.bounds;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.edgeHighlight.frame = bounds;
-    self.edgeHighlight.layer.cornerRadius = self.glass.layer.cornerRadius;
-    self.edgeHighlight.layer.contentsScale = MAX(1, self.traitCollection.displayScale);
+    self.glass.layer.borderWidth = 0.5;
+    self.glass.layer.borderColor = stroke.CGColor;
     [CATransaction commit];
 }
 
@@ -1973,14 +1959,13 @@ static char RTLCGeometryContext;
         _legacyMaterial.backgroundColor = UIColor.clearColor;
         _legacyMaterial.clipsToBounds = NO;
         [_carrier addSubview:_legacyMaterial];
-        _shadowLayer = [CALayer layer];
-        _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
-        _shadowLayer.shadowRadius = 2.5;
-        _shadowLayer.shadowOpacity = 0.16;
-        _shadowLayer.shadowOffset = CGSizeZero;
-        // A stale raster cache can flash during live capsule transforms.
-        _shadowLayer.shouldRasterize = NO;
-        [_legacyMaterial.layer insertSublayer:_shadowLayer atIndex:0];
+        // Restore the original direct CALayer projection from the initial
+        // dynamic-shadow preview. Put it on the material host so capture
+        // hiding still includes the entire shadow and blur together.
+        _legacyMaterial.layer.shadowColor = UIColor.blackColor.CGColor;
+        _legacyMaterial.layer.shadowRadius = 2.5;
+        _legacyMaterial.layer.shadowOpacity = 0.22;
+        _legacyMaterial.layer.shadowOffset = CGSizeZero;
         [self updateShadowGeometry];
     }
     _glass.frame = _carrier.bounds;
@@ -1996,12 +1981,8 @@ static char RTLCGeometryContext;
     // Liquid Glass supplies its own contour. Use the adaptive separator only
     // when using the traditional material, including compatibility hosts.
     if (!_usesNativeGlass) {
-        _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
-        _edgeHighlight.userInteractionEnabled = NO;
-        _edgeHighlight.backgroundColor = UIColor.clearColor;
-        _edgeHighlight.layer.borderWidth = 0.5;
-        [_glass.contentView addSubview:_edgeHighlight];
-        [self updateLegacyOutlineGeometry];
+        // Use the blur's own clipped capsule layer, not a separately
+        // positioned outline view or path.
         [self updateLegacyOutlineColor];
     }
 
@@ -2051,36 +2032,27 @@ static char RTLCGeometryContext;
 - (void)accessibilityChanged:(NSNotification *)note {
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
 }
-// Match the ordinary shadow to the capsule. No cutout mask or second
-// clipping layer, so the shape stays attached through presses and resizing.
+// Match the original ordinary shadow directly to the material's capsule.
 - (void)updateShadowGeometry {
-    if (!self.shadowLayer) return;
+    if (!self.legacyMaterial) return;
     CGRect bounds = self.carrier.bounds;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.shadowLayer.frame = bounds;
-    self.shadowLayer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.shadowLayer.bounds
-                                                            cornerRadius:CGRectGetWidth(bounds) / 2].CGPath;
+    self.legacyMaterial.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds
+                                                              cornerRadius:CGRectGetWidth(bounds) / 2].CGPath;
     [CATransaction commit];
 }
 // Keep the supplemental shadow pointing inward as the carrier crosses the screen.
 - (void)moveCarrierToCenter:(CGPoint)center {
     if (!CGPointEqualToPoint(self.carrier.center, center)) self.carrier.center = center;
-    if (!self.shadowLayer) return;
+    if (!self.legacyMaterial) return;
     CGRect area = [self safeMovementArea];
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
     CGFloat offset = span > 0 ? bounded((mid - center.x) / span, -1, 1) : 0;
-    CGPoint shadow = CGPointMake(CGRectGetMidX(self.carrier.bounds) + offset,
-                                  CGRectGetMidY(self.carrier.bounds));
-    if (!CGPointEqualToPoint(self.shadowLayer.position, shadow)) {
-        // Shift the shadow without rebuilding its path. Both the glass and
-        // shadow inherit the carrier transform; raster caching is disabled.
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        self.shadowLayer.position = shadow;
-        [CATransaction commit];
-    }
+    CGSize shadow = CGSizeMake(offset, 0);
+    if (!CGSizeEqualToSize(self.legacyMaterial.layer.shadowOffset, shadow))
+        self.legacyMaterial.layer.shadowOffset = shadow;
 }
 - (void)cancelInteraction {
     [self clearPendingTap];
@@ -2093,7 +2065,7 @@ static char RTLCGeometryContext;
     self.touch.enabled = NO;
     self.touch.enabled = !self.suspended;
     [self.carrier.layer removeAllAnimations];
-    [self.shadowLayer removeAllAnimations];
+    [self.legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
     self.carrier.transform = CGAffineTransformIdentity;
     [self moveCarrierToCenter:[self parkedCenter]];
 }
@@ -2163,7 +2135,6 @@ static char RTLCGeometryContext;
         return;
     }
     [self updateLegacyOutlineColor];
-    [self updateLegacyOutlineGeometry];
     // effectiveGeometry is KVO-observable since iOS 16; device notifications
     // and the delayed re-check in checkRotation remain as a fallback.
     if (@available(iOS 16.0, *)) {
@@ -2222,7 +2193,6 @@ static char RTLCGeometryContext;
         }
         if (!self.usesNativeGlass) {
             self.glass.layer.cornerRadius = width / 2;
-            [self updateLegacyOutlineGeometry];
         }
     }];
     if (self.captureCanvas) self.captureAttempted = NO;
@@ -2510,27 +2480,13 @@ static char RTLCGeometryContext;
     CGPoint destination = [self parkedCenter];
     CGPoint p = self.carrier.center;
     CGFloat initial = RTLCSpringSpeed(destination.x - p.x, destination.y - p.y, v.x, v.y);
-    CALayer *shownShadow = self.shadowLayer.presentationLayer;
-    CGPoint oldShadow = shownShadow ? shownShadow.position : (self.shadowLayer ? self.shadowLayer.position : CGPointZero);
-    [self.shadowLayer removeAnimationForKey:@"position"];
     void (^layout)(void) = ^{
         self.carrier.transform = CGAffineTransformIdentity;
         [self moveCarrierToCenter:destination];
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:layout];
-    else {
-        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
-                            options:animationOptions animations:layout completion:nil];
-        CAAnimation *motion = [self.carrier.layer animationForKey:@"position"];
-        if (self.shadowLayer && [motion isKindOfClass:CABasicAnimation.class] && !CGPointEqualToPoint(oldShadow, self.shadowLayer.position)) {
-            CABasicAnimation *shadowMotion = [(CABasicAnimation *)motion copy];
-            shadowMotion.keyPath = @"position";
-            shadowMotion.fromValue = [NSValue valueWithCGPoint:oldShadow];
-            shadowMotion.toValue = [NSValue valueWithCGPoint:self.shadowLayer.position];
-            shadowMotion.byValue = nil;
-            [self.shadowLayer addAnimation:shadowMotion forKey:@"position"];
-        }
-    }
+    else [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
+                             options:animationOptions animations:layout completion:nil];
     [self wake];
 }
 - (void)drag:(RTLCGesture)g {
@@ -2548,7 +2504,7 @@ static char RTLCGeometryContext;
         // the presentation geometry away from the finger-driven model.
         [self.carrier.layer removeAnimationForKey:@"position"];
         [self.carrier.layer removeAnimationForKey:@"transform"];
-        [self.shadowLayer removeAnimationForKey:@"position"];
+        [self.legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
         [self moveCarrierToCenter:p];
         if (!reduce) self.carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
     }];
@@ -2647,7 +2603,7 @@ static char RTLCGeometryContext;
         if (shown) {
             CGPoint point = shown.position;
             [self.carrier.layer removeAnimationForKey:@"position"];
-            [self.shadowLayer removeAnimationForKey:@"position"];
+            [self.legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
             [self moveCarrierToCenter:point];
         }
         self.startCenter = self.carrier.center;
