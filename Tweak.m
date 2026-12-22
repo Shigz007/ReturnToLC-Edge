@@ -1263,10 +1263,21 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     chooser.modalPresentationStyle = UIModalPresentationPopover;
     UIPopoverPresentationController *popover = chooser.popoverPresentationController;
     popover.delegate = chooser;
-    popover.sourceView = chip;
-    popover.sourceRect = chip.bounds;
+    BOOL useSourceItem = NO;
+    if (@available(iOS 26.0, *)) {
+        if (RTLCUsesModernDesign()) {
+            // Anchor to the actual button item so UIKit can run its native
+            // source-to-popover transition rather than a rect-anchored fade.
+            popover.sourceItem = chip;
+            useSourceItem = YES;
+        }
+    }
+    if (!useSourceItem) {
+        popover.sourceView = chip;
+        popover.sourceRect = chip.bounds;
+    }
     popover.permittedArrowDirections = (UIPopoverArrowDirection)0;
-    [self presentViewController:chooser animated:YES completion:nil];
+    [self presentViewController:chooser animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 - (NSString *)titleForDepth:(NSInteger)depth {
     if (depth == 0) return RTLCText(@"浅",
