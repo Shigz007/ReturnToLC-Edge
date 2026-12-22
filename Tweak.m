@@ -502,11 +502,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"目前 LiveContainer 環境不支援跨 App 全域設定。",
             @"この LiveContainer 環境では App 間のグローバル設定に対応していません。",
             @"현재 LiveContainer 환경에서는 앱 간 전역 설정을 지원하지 않습니다.");
-        NSString *base = RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置。使用全局设置时，改动会同步至所有未排除的 App，不影响独立设置。关闭后，各 App 恢复各自的独立设置和位置。",
-            @"When enabled, this app's settings and position become the global settings. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app returns to its own settings and position.",
-            @"開啟後，將目前 App 的設定與位置作為全域設定。使用全域設定時，變動會同步至所有未排除的 App，不影響獨立設定。關閉後，各 App 恢復各自的獨立設定與位置。",
-            @"オンにすると、この App の設定と位置がグローバル設定になります。グローバル設定への変更は除外されていないすべての App に適用され、個別設定には影響しません。オフにすると、各 App は元の個別設定と位置に戻ります。",
-            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 기존 개별 설정과 위치로 돌아갑니다.");
+        NSString *base = RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置。使用全局设置时，改动会同步至所有未排除的 App，不影响各 App 的独立设置。关闭后，各 App 使用各自的独立设置。",
+            @"When enabled, this app's settings and position become the global settings. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app uses its own individual settings.",
+            @"開啟後，將目前 App 的設定與位置作為全域設定。使用全域設定時，變動會同步至所有未排除的 App，不影響各 App 的獨立設定。關閉後，各 App 使用各自的獨立設定。",
+            @"オンにすると、この App の設定と位置がグローバル設定になります。グローバル設定への変更は除外されていないすべての App に適用され、各 App の個別設定には影響しません。オフにすると、各 App はそれぞれの個別設定を使用します。",
+            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 각 앱의 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 저마다의 개별 설정을 사용합니다.");
         if (!self.sharingEnabled) return base;
         NSString *exclusion = RTLCText(@"开启「排除此 App」后，当前 App 使用独立设置，不影响其他 App；取消排除后会重新使用全局设置。",
             @"Turning on \"Exclude This App\" lets this app use its own per-app settings without affecting other apps. Turning it off resumes using global settings.",
@@ -515,11 +515,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"‘이 앱 제외’를 켜면 다른 앱에 영향을 주지 않고 이 앱만 개별 설정을 사용합니다. 끄면 다시 전역 설정을 사용합니다.");
         return [NSString stringWithFormat:@"%@\n\n%@", base, exclusion];
     }
-    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别，不会关闭全局设置，也不影响截屏和录屏隐藏。使用全局设置时，只恢复全局设置中的该类别，不影响独立设置。",
-            @"Resets only the selected category without turning off global settings or affecting screenshot and recording hiding. When using global settings, resets only that global category, leaving individual settings unchanged.",
-            @"僅恢復所選類別，不會關閉全域設定，也不影響截圖和螢幕錄影隱藏。使用全域設定時，只恢復全域設定中的該類別，不影響獨立設定。",
-            @"選択したカテゴリのみリセットします。グローバル設定はオフにならず、スクリーンショットや画面収録での非表示にも影響しません。グローバル設定を使用中は、該当するグローバル設定のみをリセットし、個別設定は変更しません。",
-            @"선택한 항목만 초기화하며, 전역 설정을 끄거나 스크린샷 및 화면 기록 숨기기에 영향을 주지 않습니다. 전역 설정을 사용하는 경우 해당 전역 항목만 초기화하며 개별 설정은 변경하지 않습니다.");
+    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别，不会关闭全局设置，也不影响截屏和录屏隐藏。若当前 App 正在使用全局设置，仅恢复全局设置中的该类别，不影响独立设置。",
+            @"Resets only the selected category without turning off global settings or affecting screenshot and recording hiding. If this app is using global settings, only that global category is reset, leaving individual settings unchanged.",
+            @"僅恢復所選類別，不會關閉全域設定，也不影響截圖和螢幕錄影隱藏。若目前 App 正在使用全域設定，僅恢復全域設定中的該類別，不影響獨立設定。",
+            @"選択したカテゴリのみリセットします。グローバル設定はオフにならず、スクリーンショットや画面収録での非表示にも影響しません。この App がグローバル設定を使用している場合、グローバル設定の該当カテゴリのみをリセットし、個別設定は変更しません。",
+            @"선택한 항목만 초기화하며, 전역 설정을 끄거나 스크린샷 및 화면 기록 숨기기에 영향을 주지 않습니다. 현재 앱이 전역 설정을 사용 중인 경우 해당 전역 설정의 범주만 초기화하며 개별 설정은 변경하지 않습니다.");
     if (section == RTLCFullResetSection) {
         NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
             @"Resets all edge button settings and position for this app to defaults, disables global settings, and clears the exclusion list without affecting other apps' per-app settings.",
