@@ -38,6 +38,10 @@ static inline int RTLCSliderTickCrossed(RTLCSliderTickFeedback *state, double va
 }
 static inline double RTLCFineSizeWidth(int percent) { return 9 * percent / 100.0; }
 static inline double RTLCFineSizeHeight(int percent) { return 58 * percent / 100.0; }
+static inline double RTLCFineHitWidth(int percent) {
+    const int size = RTLCFinePercent(percent, RTLCFineSizeMin, RTLCFineSizeMax);
+    return 32.0 + (size - RTLCFineSizeMin) * 4.0 / (RTLCFineSizeMax - RTLCFineSizeMin);
+}
 static inline double RTLCFineHitHeight(int percent) { return fmax(76, RTLCFineSizeHeight(percent) + 12); }
 static inline int RTLCEffectiveIdle(int active, int saved) { return active < saved ? active : saved; }
 static inline float RTLCIdleFraction(double percent) {

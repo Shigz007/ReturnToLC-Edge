@@ -227,6 +227,12 @@ int main(void) {
     assert(RTLCFinePercent(83, 70, 100) == 83);
     assert(RTLCFinePercent(96, 70, 84) == 84);
     assert(RTLCFinePercent(0, 70, 100) == 70);
+    closeTo(RTLCFineHitWidth(60), 32);
+    closeTo(RTLCFineHitWidth(80), 33);
+    closeTo(RTLCFineHitWidth(100), 34);
+    closeTo(RTLCFineHitWidth(120), 35);
+    closeTo(RTLCFineHitWidth(140), 36);
+    closeTo(RTLCFineHitWidth(101), 34.05);
     closeTo(RTLCFineHitHeight(80), 76);
     closeTo(RTLCFineHitHeight(120), 81.6);
     int savedIdle = 90;

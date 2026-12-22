@@ -100,7 +100,7 @@ static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSString *key) {
     return [value isKindOfClass:NSNumber.class] ? value : nil;
 }
 
-static const CGFloat edgeGap = 3, hitWidth = 32;
+static const CGFloat edgeGap = 3;
 static id RTLCHostLanguagePreference(void) {
     NSUserDefaults *host = [NSUserDefaults respondsToSelector:@selector(lcUserDefaults)]
         ? [NSUserDefaults lcUserDefaults] : nil;
@@ -2067,6 +2067,7 @@ static char RTLCGeometryContext;
     [self setNeedsLayout];
 }
 - (CGRect)targetAround:(CGPoint)center {
+    CGFloat hitWidth = RTLCFineHitWidth(self.sizePercent);
     CGFloat offset = [self visibleDockLeading] ? edgeGap + RTLCFineSizeWidth(self.sizePercent) / 2 : hitWidth - edgeGap - RTLCFineSizeWidth(self.sizePercent) / 2;
     return CGRectMake(center.x - offset, center.y - RTLCFineHitHeight(self.sizePercent) / 2, hitWidth, RTLCFineHitHeight(self.sizePercent));
 }
