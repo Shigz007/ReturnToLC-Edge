@@ -28,8 +28,8 @@ static BOOL RTLCIsGuestApp(void) {
     return NO;
 }
 
-// Only select shadow styling; never change the effective SDK or glass effect.
-static BOOL RTLCUsesGlassShadowStyling(void) {
+// Read the host process's effective design mode; never change the SDK or glass effect.
+static BOOL RTLCUsesModernDesign(void) {
     if (@available(iOS 26.0, *)) {
         typedef uint32_t (*SDKVersionFn)(void);
         SDKVersionFn programSDK = (SDKVersionFn)dlsym(RTLD_DEFAULT, "dyld_get_program_sdk_version");
@@ -39,6 +39,13 @@ static BOOL RTLCUsesGlassShadowStyling(void) {
             return NO;
         return YES;
     }
+    return NO;
+}
+
+// Only a new OS running in the old compatibility design can mix old rows
+// with a new system menu. Actual iOS 15–18 has its own traditional menus.
+static BOOL RTLCNeedsLegacyChoiceList(void) {
+    if (@available(iOS 26.0, *)) return !RTLCUsesModernDesign();
     return NO;
 }
 
@@ -419,6 +426,36 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 @end
 
+// A native settings-style list for new OS hosts using the legacy design.
+@interface RTLCLegacyChoiceController : UITableViewController
+@property(nonatomic, copy) NSArray<NSString *> *choices;
+@property(nonatomic) NSInteger selectedRow;
+@property(nonatomic, copy) void (^onChoice)(NSInteger row);
+@end
+@implementation RTLCLegacyChoiceController
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.choices.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    content.text = self.choices[path.row];
+    content.textProperties.numberOfLines = 0;
+    cell.contentConfiguration = content;
+    cell.tintColor = UIColor.systemBlueColor;
+    cell.accessoryType = path.row == self.selectedRow ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    if (path.row == self.selectedRow) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [tableView deselectRowAtIndexPath:path animated:YES];
+    if (path.row < 0 || path.row >= self.choices.count) return;
+    self.selectedRow = path.row;
+    if (self.onChoice) self.onChoice(path.row);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+@end
+
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued, appearanceTracking;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
@@ -451,6 +488,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 - (void)openTimingPicker:(UIButton *)chip;
 - (void)refreshBehaviorFooter;
 - (void)updateDepthButton:(UIButton *)button;
+- (void)updateSettingsGestureButton:(UIButton *)button;
 - (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing idleWasOn:(BOOL)idleWasOn resetting:(BOOL)resetting;
 @end
 
@@ -459,6 +497,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 };
 
 static const NSInteger RTLCResetButtonTagBase = 400;
+static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
@@ -1068,6 +1107,13 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     ]];
     return cell;
 }
+- (void)selectSettingsGesture:(BOOL)doubleTap button:(UIButton *)button {
+    if (self.doubleTapSettings == doubleTap) return;
+    self.doubleTapSettings = doubleTap;
+    if (self.onSettingsGestureChange) self.onSettingsGestureChange(doubleTap);
+    [self updateSettingsGestureButton:button];
+    [self refreshTimingRows];
+}
 - (void)updateSettingsGestureButton:(UIButton *)button {
     if (!button) return;
     __weak RTLCSettingsController *weakSelf = self;
@@ -1076,16 +1122,12 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         UIAction *item = [UIAction actionWithTitle:RTLCSettingsGestureTitle(doubleTap) image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
                 RTLCSettingsController *panel = weakSelf;
-                if (!panel || panel.doubleTapSettings == doubleTap) return;
-                panel.doubleTapSettings = doubleTap;
-                if (panel.onSettingsGestureChange) panel.onSettingsGestureChange(doubleTap);
-                [panel updateSettingsGestureButton:weakButton];
-                [panel refreshTimingRows];
+                [panel selectSettingsGesture:doubleTap button:weakButton];
             }];
         item.state = self.doubleTapSettings == doubleTap ? UIMenuElementStateOn : UIMenuElementStateOff;
         return item;
     };
-    button.menu = [UIMenu menuWithTitle:@"" children:@[option(YES), option(NO)]];
+    button.menu = RTLCNeedsLegacyChoiceList() ? nil : [UIMenu menuWithTitle:@"" children:@[option(YES), option(NO)]];
     NSString *value = RTLCSettingsGestureTitle(self.doubleTapSettings);
     UIButtonConfiguration *configuration = button.configuration;
     configuration.title = value;
@@ -1230,6 +1272,12 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"標準",
             @"표준");
 }
+- (void)selectDepth:(NSInteger)depth button:(UIButton *)button {
+    if (depth == self.idleDepth) return;
+    self.idleDepth = depth;
+    if (self.onDepthChange) self.onDepthChange(depth);
+    [self updateDepthButton:button];
+}
 - (void)updateDepthButton:(UIButton *)button {
     if (!button) return;
     NSMutableArray *actions = [NSMutableArray arrayWithCapacity:3];
@@ -1239,20 +1287,34 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         UIAction *item = [UIAction actionWithTitle:[self titleForDepth:depth] image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
                 RTLCSettingsController *panel = weakSelf;
-                if (!panel || panel.idleDepth == depth) return;
-                panel.idleDepth = depth;
-                if (panel.onDepthChange) panel.onDepthChange(depth);
-                [panel updateDepthButton:weakButton];
+                [panel selectDepth:depth button:weakButton];
             }];
         item.state = self.idleDepth == depth ? UIMenuElementStateOn : UIMenuElementStateOff;
         [actions addObject:item];
     }
-    button.menu = [UIMenu menuWithTitle:@"" children:actions];
+    button.menu = RTLCNeedsLegacyChoiceList() ? nil : [UIMenu menuWithTitle:@"" children:actions];
     UIButtonConfiguration *style = button.configuration;
     style.title = [self titleForDepth:self.idleDepth];
     style.titleLineBreakMode = NSLineBreakByTruncatingTail;
     button.configuration = style;
     button.accessibilityValue = style.title;
+}
+- (void)showLegacyChoice:(UIButton *)button {
+    if (!RTLCNeedsLegacyChoiceList() || self.presentedViewController || self.navigationController.topViewController != self) return;
+    BOOL depth = button.tag == RTLCDepthChoiceTag;
+    RTLCLegacyChoiceController *chooser = [[RTLCLegacyChoiceController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    chooser.title = button.accessibilityLabel;
+    chooser.choices = depth ? @[[self titleForDepth:0], [self titleForDepth:1], [self titleForDepth:2]]
+                            : @[RTLCSettingsGestureTitle(YES), RTLCSettingsGestureTitle(NO)];
+    chooser.selectedRow = depth ? self.idleDepth : (self.doubleTapSettings ? 0 : 1);
+    __weak RTLCSettingsController *weakSelf = self;
+    __weak UIButton *weakButton = button;
+    chooser.onChoice = ^(NSInteger row) {
+        RTLCSettingsController *panel = weakSelf;
+        if (depth) [panel selectDepth:row button:weakButton];
+        else [panel selectSettingsGesture:row == 0 button:weakButton];
+    };
+    [self.navigationController pushViewController:chooser animated:!UIAccessibilityIsReduceMotionEnabled()];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
@@ -1294,6 +1356,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
         style.baseForegroundColor = UIColor.secondaryLabelColor;
         style.contentInsets = NSDirectionalEdgeInsetsMake(0, 8, 0, 0);
+        BOOL legacy = RTLCNeedsLegacyChoiceList();
         if (@available(iOS 16.0, *)) {
             style.indicator = UIButtonConfigurationIndicatorPopup;
         } else {
@@ -1308,8 +1371,12 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         mode.tintColor = UIColor.secondaryLabelColor;
         mode.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
         mode.titleLabel.adjustsFontForContentSizeCategory = YES;
-        mode.showsMenuAsPrimaryAction = YES;
-        if (@available(iOS 16.0, *)) mode.changesSelectionAsPrimaryAction = YES;
+        mode.showsMenuAsPrimaryAction = !legacy;
+        if (@available(iOS 16.0, *)) mode.changesSelectionAsPrimaryAction = !legacy;
+        if (legacy) {
+            mode.tag = depthRow ? RTLCDepthChoiceTag : RTLCEntryChoiceTag;
+            [mode addTarget:self action:@selector(showLegacyChoice:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        }
         // On iOS 15 the selected UIAction and visible title are maintained by
         // our menu handlers, avoiding a duplicate automatic indicator.
         mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
@@ -1718,7 +1785,7 @@ static char RTLCGeometryContext;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
     _carrier.alpha = _activePercent / 100.0;
-    if (!RTLCUsesGlassShadowStyling()) {
+    if (!RTLCUsesModernDesign()) {
         _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
         _carrier.layer.shadowRadius = 2.5;
         _carrier.layer.shadowOpacity = 0.22;
@@ -1990,7 +2057,7 @@ static char RTLCGeometryContext;
 - (void)reportCaptureStatus:(RTLCCaptureStatus)status {
     if (self.captureStatus == status) return;
     self.captureStatus = status;
-    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
+    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.viewControllers.firstObject;
     if (panel) [panel updateCaptureStatus:status];
 }
 
@@ -2112,7 +2179,7 @@ static char RTLCGeometryContext;
 }
 - (BOOL)settingsHasActiveSubpanel {
     UINavigationController *nav = self.settingsPanel;
-    return nav && (nav.presentedViewController || nav.topViewController.presentedViewController);
+    return nav && (nav.viewControllers.count > 1 || nav.presentedViewController || nav.topViewController.presentedViewController);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (self.failureAlert || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
@@ -2142,7 +2209,7 @@ static char RTLCGeometryContext;
 - (BOOL)accessSettings:(UIAccessibilityCustomAction *)action { return [self openSettings]; }
 
 - (BOOL)settingsAppearanceTracking {
-    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.topViewController;
+    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.viewControllers.firstObject;
     return panel.appearanceTracking;
 }
 - (void)wake {
@@ -2314,7 +2381,7 @@ static char RTLCGeometryContext;
         self.settingsTouchTracking = self.settingsPanel != nil;
         if (self.settingsPanel) {
             self.previewIdle = NO;
-            ((RTLCSettingsController *)self.settingsPanel.topViewController).previewIdle = NO;
+            ((RTLCSettingsController *)self.settingsPanel.viewControllers.firstObject).previewIdle = NO;
         }
         BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
         g.settingsDuration = self.settingsHold / 100.0;
