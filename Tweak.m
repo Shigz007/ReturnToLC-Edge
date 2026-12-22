@@ -1816,10 +1816,7 @@ static char RTLCGeometryContext;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
     _carrier.alpha = _activePercent / 100.0;
-    // Native Liquid Glass owns its shadow even in a legacy-design host.
-    if (@available(iOS 26.0, *)) {
-        // No extra shadow above the system material.
-    } else {
+    if (!RTLCUsesModernDesign()) {
         _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
         _carrier.layer.shadowRadius = 2.5;
         _carrier.layer.shadowOpacity = 0.22;
