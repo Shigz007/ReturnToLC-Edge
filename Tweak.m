@@ -495,12 +495,6 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @property(nonatomic, copy) void (^onClosing)(void);
 @property(nonatomic, copy) void (^onDismiss)(void);
 @property(nonatomic) BOOL closingRequested, observingInteractiveDismissal;
-@property(nonatomic, weak) UIWindowScene *systemAppearanceScene;
-@property(nonatomic, strong) id systemAppearanceRegistration;
-@property(nonatomic, weak) UIWindow *diagnosticHostWindow;
-@property(nonatomic) BOOL diagnosticForceDark;
-@property(nonatomic) NSUInteger diagnosticRefreshCount;
-- (void)followSystemAppearanceInScene:(UIWindowScene *)scene;
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status;
 - (void)closeSettings;
 - (void)refreshTimingRows;
@@ -512,93 +506,13 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
-    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCStyleDiagnosticSection, RTLCSectionCount
+    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
 };
 
 static const NSInteger RTLCResetButtonTagBase = 400;
 static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 
-// Temporary diagnostic build: no preferences are written by these controls.
-static NSString *RTLCStyleName(UIUserInterfaceStyle style) {
-    if (style == UIUserInterfaceStyleDark) return @"Dark";
-    if (style == UIUserInterfaceStyleLight) return @"Light";
-    return @"Unspecified";
-}
-
 @implementation RTLCSettingsController
-- (NSString *)appearanceDiagnosticText {
-    UIWindow *window = self.diagnosticHostWindow;
-    UIWindowScene *scene = window.windowScene;
-    UINavigationController *nav = self.navigationController;
-    UIViewController *presenter = nav.presentingViewController ?: window.rootViewController;
-    typedef uint32_t (*SDKVersionFn)(void);
-    SDKVersionFn programSDK = (SDKVersionFn)dlsym(RTLD_DEFAULT, "dyld_get_program_sdk_version");
-    uint32_t sdk = programSDK ? programSDK() : 0;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    UIUserInterfaceStyle screenStyle = scene.screen.traitCollection.userInterfaceStyle;
-#pragma clang diagnostic pop
-    id plistStyle = [NSBundle.mainBundle objectForInfoDictionaryKey:@"UIUserInterfaceStyle"];
-    return [NSString stringWithFormat:
-        @"iOS %@ / SDK %u.%u.%u\nDesign: %@\nInfo.plist style: %@\nScreen: %@\nScene: %@\nWindow: %@ (override %@)\nPresenter: %@\nNavigation: %@ (override %@)\nSettings: %@\nTable: %@\nChecks: %lu",
-        UIDevice.currentDevice.systemVersion, (unsigned)(sdk >> 16), (unsigned)((sdk >> 8) & 255), (unsigned)(sdk & 255),
-        RTLCUsesModernDesign() ? @"Modern" : @"Legacy", plistStyle ?: @"Not set",
-        RTLCStyleName(screenStyle), RTLCStyleName(scene.traitCollection.userInterfaceStyle),
-        RTLCStyleName(window.traitCollection.userInterfaceStyle), RTLCStyleName(window.overrideUserInterfaceStyle),
-        RTLCStyleName(presenter.traitCollection.userInterfaceStyle),
-        RTLCStyleName(nav.traitCollection.userInterfaceStyle), RTLCStyleName(nav.overrideUserInterfaceStyle),
-        RTLCStyleName(self.traitCollection.userInterfaceStyle), RTLCStyleName(self.tableView.traitCollection.userInterfaceStyle),
-        (unsigned long)self.diagnosticRefreshCount];
-}
-- (void)updateAppearanceDiagnosticRow {
-    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:RTLCStyleDiagnosticSection]];
-    if (!cell) return;
-    UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-    NSString *value = [self appearanceDiagnosticText];
-    if ([content.text isEqualToString:value]) return;
-    content.text = value;
-    cell.contentConfiguration = content;
-}
-- (void)refreshSystemAppearance {
-    UIWindowScene *scene = self.systemAppearanceScene;
-    UINavigationController *nav = self.navigationController;
-    self.diagnosticRefreshCount++;
-    if (!scene || !nav || self.diagnosticForceDark) { [self updateAppearanceDiagnosticRow]; return; }
-    // Read above the guest's window and presenting view controller, which may
-    // have forced a light appearance. Keep the override local to our sheet.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    UIUserInterfaceStyle style = scene.screen.traitCollection.userInterfaceStyle;
-#pragma clang diagnostic pop
-    if (style == UIUserInterfaceStyleUnspecified) style = scene.traitCollection.userInterfaceStyle;
-    if (nav.overrideUserInterfaceStyle != style) nav.overrideUserInterfaceStyle = style;
-    [self updateAppearanceDiagnosticRow];
-}
-- (void)refreshAppearanceAfterActivation:(NSNotification *)note {
-    if (note.object == self.systemAppearanceScene || ![note.object isKindOfClass:UIScene.class])
-        [self refreshSystemAppearance];
-}
-- (void)followSystemAppearanceInScene:(UIWindowScene *)scene {
-    if (!scene || self.systemAppearanceScene) return;
-    self.systemAppearanceScene = scene;
-    [self refreshSystemAppearance];
-    if (@available(iOS 17.0, *)) {
-        self.systemAppearanceRegistration = [scene registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
-                                                                 withTarget:self action:@selector(refreshSystemAppearance)];
-    }
-    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    [nc addObserver:self selector:@selector(refreshAppearanceAfterActivation:)
-               name:UISceneDidActivateNotification object:scene];
-    [nc addObserver:self selector:@selector(refreshAppearanceAfterActivation:)
-               name:UIApplicationDidBecomeActiveNotification object:nil];
-}
-- (void)dealloc {
-    if (@available(iOS 17.0, *)) {
-        if (self.systemAppearanceRegistration)
-            [self.systemAppearanceScene unregisterForTraitChanges:self.systemAppearanceRegistration];
-    }
-    [NSNotificationCenter.defaultCenter removeObserver:self];
-}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.estimatedSectionFooterHeight = 0;
@@ -657,7 +571,6 @@ static NSString *RTLCStyleName(UIUserInterfaceStyle style) {
             @"全域設定",
             @"グローバル設定",
             @"전역 설정");
-    if (section == RTLCStyleDiagnosticSection) return @"深浅色诊断（仅测试）";
     if (section == RTLCCaptureSection) return RTLCText(@"实验性",
             @"Experimental",
             @"實驗性",
@@ -681,7 +594,6 @@ static NSString *RTLCStyleName(UIUserInterfaceStyle style) {
     if (section == RTLCBehaviorSection) return self.idleRetraction ? 5 : 3;
     if (section == RTLCEntrySection) return 2;
     if (section == RTLCPartialResetSection) return RTLCResetAll;
-    if (section == RTLCStyleDiagnosticSection) return 3;
     return section == RTLCAppearanceSection ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
@@ -839,7 +751,6 @@ static NSString *RTLCStyleName(UIUserInterfaceStyle style) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UITableView *table = self.tableView;
-    [self updateAppearanceDiagnosticRow];
     CGFloat width = CGRectGetWidth(table.bounds);
     if (!self.footerLeadingBySection || fabs(self.footerAlignmentTableWidth - width) >= 0.5) {
         self.footerAlignmentTableWidth = width;
@@ -1316,25 +1227,10 @@ static NSString *RTLCStyleName(UIUserInterfaceStyle style) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section == RTLCStyleDiagnosticSection && path.row > 0) return path;
     return [path isEqual:[self syncRowPath]] && self.sharingAvailable ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.section == RTLCStyleDiagnosticSection) {
-        if (path.row == 1) [self refreshSystemAppearance];
-        if (path.row == 2) {
-            self.diagnosticForceDark = !self.diagnosticForceDark;
-            if (self.diagnosticForceDark) self.navigationController.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-            else {
-                self.navigationController.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-                [self refreshSystemAppearance];
-            }
-            [tableView reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
-        }
-        [self updateAppearanceDiagnosticRow];
-        return;
-    }
     if ([path isEqual:[self syncRowPath]]) [self confirmProfileSync];
 }
 - (void)openTimingPicker:(UIButton *)chip {
@@ -1455,20 +1351,6 @@ static NSString *RTLCStyleName(UIUserInterfaceStyle style) {
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == RTLCStyleDiagnosticSection) {
-        content.textProperties.numberOfLines = 0;
-        if (path.row == 0) {
-            content.text = [self appearanceDiagnosticText];
-            content.textProperties.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        } else {
-            content.text = path.row == 1 ? @"重新读取" : (self.diagnosticForceDark ? @"取消强制深色" : @"强制深色（仅测试）");
-            content.textProperties.color = UIColor.systemBlueColor;
-            cell.accessibilityTraits |= UIAccessibilityTraitButton;
-        }
-        cell.contentConfiguration = content;
-        return cell;
-    }
     if ([path isEqual:[self syncRowPath]]) {
         content.text = [self syncTitleForGlobal:[self usesGlobalSettings]];
         content.textProperties.color = self.sharingAvailable ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
@@ -1916,8 +1798,8 @@ static char RTLCGeometryContext;
 }
 - (void)updateLegacyOutlineColor {
     if (self.usesNativeGlass || !self.edgeHighlight) return;
-    UIColor *stroke = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
-    self.edgeHighlight.layer.borderColor = stroke.CGColor;
+    UIColor *stroke = [UIColor.labelColor resolvedColorWithTraitCollection:self.traitCollection];
+    self.edgeHighlight.layer.borderColor = [stroke colorWithAlphaComponent:0.35].CGColor;
 }
 
 // Keep the resolved CALayer color current on both older and newer iOS.
@@ -1988,7 +1870,7 @@ static char RTLCGeometryContext;
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     _settingsFeedback = [UISelectionFeedbackGenerator new];
     [_carrier addSubview:_glass];
-    // Liquid Glass supplies its own contour. Use the adaptive separator only
+    // Liquid Glass supplies its own contour. Use the adaptive contrast stroke only
     // when using the traditional material, including compatibility hosts.
     if (!_usesNativeGlass) {
         _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
@@ -2415,7 +2297,8 @@ static char RTLCGeometryContext;
     void (^apply)(void) = ^{
         self.carrier.alpha = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent) / 100.0;
         if (!self.idleRetraction) return;
-        self.edgeHighlight.alpha = island ? 0.06 : 0.15;
+        // Retain a subtle but legible outline when the old material retracts.
+        self.edgeHighlight.alpha = island ? 0.35 : 0.65;
         // Transform only the visual layer. The center and hit rectangle stay put.
         CGRect face = CGRectMake(self.carrier.center.x - CGRectGetWidth(self.carrier.bounds) / 2, 0,
                                  CGRectGetWidth(self.carrier.bounds), 0);
@@ -2648,7 +2531,6 @@ static char RTLCGeometryContext;
         [presenter isKindOfClass:UIAlertController.class]) return NO;
     NSDictionary *state = [self refreshEffectiveProfile];
     RTLCSettingsController *panel = [[RTLCSettingsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    panel.diagnosticHostWindow = window;
     [self applyProfileToPanel:panel state:state];
     __weak RTLCEdgeOverlay *weakOverlay = self;
     __weak RTLCSettingsController *weakPanel = panel;
@@ -2811,8 +2693,6 @@ static char RTLCGeometryContext;
         [overlay wake];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
-    // Only the compatibility presentation on a new OS needs this override.
-    if (RTLCNeedsLegacyChoiceList()) [panel followSystemAppearanceInScene:window.windowScene];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
                                                   [UISheetPresentationControllerDetent largeDetent]];
