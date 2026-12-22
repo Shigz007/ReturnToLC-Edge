@@ -6,7 +6,7 @@
 static const double RTLCHoldDuration = 0.35;
 static const double RTLCHoldTolerance = 10.0;
 static const double RTLCDragDistance = 3.0;
-static const double RTLCSettingsDuration = 1.00;
+static const double RTLCSettingsDuration = 0.80;
 static const double RTLCSettingsTolerance = 5.0;
 static const double RTLCDoubleTapInterval = 0.35;
 // deadline == 0 means no first tap is pending.

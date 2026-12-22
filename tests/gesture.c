@@ -87,11 +87,12 @@ static void settingsEntry(void) {
     assert(!g.unlocked);
     RTLCSample(&g, 0, 0, 0.45);
     assert(g.unlocked);
-    RTLCSample(&g, 2.9, 0, 0.95);
+    assert(fabs(RTLCSettingsDuration - 0.80) < 1e-9);
+    RTLCSample(&g, 2.9, 0, 0.799);
     assert(!g.dragged);
-    assert(!RTLCArmSettings(&g, 0.95, true));
-    RTLCSample(&g, 2.9, 0, 1.0);
-    assert(RTLCArmSettings(&g, 1.0, true));
+    assert(!RTLCArmSettings(&g, 0.799, true));
+    RTLCSample(&g, 2.9, 0, 0.80);
+    assert(RTLCArmSettings(&g, 0.80, true));
     assert(RTLCRelease(&g, true, true) == RTLCReleaseSettings);
 
     g = RTLCBegin(0, 0, 0);
