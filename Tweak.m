@@ -1971,7 +1971,7 @@ static char RTLCGeometryContext;
         _shadowLayer = [CALayer layer];
         _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
         _shadowLayer.shadowRadius = 2.5;
-        _shadowLayer.shadowOpacity = 0.22;
+        _shadowLayer.shadowOpacity = 0.16;
         _shadowLayer.shadowOffset = CGSizeZero;
         _shadowLayer.shouldRasterize = YES;
         _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
