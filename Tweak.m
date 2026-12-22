@@ -1100,12 +1100,20 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     slider.tag = 100 + row;
     slider.minimumValue = row == 0 ? RTLCFineSizeMin : row == 1 ? RTLCFineOpacityMin : 0;
     slider.maximumValue = row == 0 ? RTLCFineSizeMax : row == 1 ? RTLCFineOpacityMax : 1;
+    slider.continuous = YES;
     if (@available(iOS 26.0, *)) {
-        UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithNumberOfTicks:row == 0
-            ? (RTLCFineSizeMax - RTLCFineSizeMin) / 10 + 1
-            : (RTLCFineOpacityMax - RTLCFineOpacityMin) / 10 + 1];
-        track.allowsTickValuesOnly = NO;
-        slider.trackConfiguration = track;
+        // UIKit's visual tick configuration may introduce magnetic
+        // detents even when intermediate values are allowed. Keep
+        // continuous native sliders and deliver 10% haptics separately.
+        if (row == 2) {
+            // Preserve the enabled range on the full idle-opacity track,
+            // without adding any actual ticks or detents.
+            UISliderTrackConfiguration *track = [UISliderTrackConfiguration configurationWithTicks:@[]];
+            track.allowsTickValuesOnly = NO;
+            slider.trackConfiguration = track;
+        } else {
+            slider.trackConfiguration = nil;
+        }
     }
     if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
     slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
