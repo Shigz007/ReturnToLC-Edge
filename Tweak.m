@@ -1847,13 +1847,19 @@ static char RTLCGeometryContext;
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     _settingsFeedback = [UISelectionFeedbackGenerator new];
     [_carrier addSubview:_glass];
-    // Fade only the contour. Preserve the glass backdrop during idle retraction.
-    _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
-    _edgeHighlight.userInteractionEnabled = NO;
-    _edgeHighlight.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
-    _edgeHighlight.layer.borderWidth = 0.5;
-    _edgeHighlight.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.26].CGColor;
-    [_glass.contentView addSubview:_edgeHighlight];
+    // Liquid Glass supplies its own contour; adding a white border makes the
+    // edge visible during native material transitions. Keep the legacy blur
+    // outline only on systems without UIGlassEffect.
+    if (@available(iOS 26.0, *)) {
+        // Use the system glass contour.
+    } else {
+        _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
+        _edgeHighlight.userInteractionEnabled = NO;
+        _edgeHighlight.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
+        _edgeHighlight.layer.borderWidth = 0.5;
+        _edgeHighlight.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.26].CGColor;
+        [_glass.contentView addSubview:_edgeHighlight];
+    }
 
     RTLCEdgeTouch *touch = [[RTLCEdgeTouch alloc] initWithTarget:self action:@selector(onTouch:)];
     _touch = touch;
@@ -2252,7 +2258,7 @@ static char RTLCGeometryContext;
         if (!self.tracking && !CGAffineTransformIsIdentity(self.carrier.transform))
             self.carrier.transform = CGAffineTransformIdentity;
         if (fabs(self.carrier.alpha - opacity) > 0.0001) self.carrier.alpha = opacity;
-        if (self.edgeHighlight.alpha != 1) self.edgeHighlight.alpha = 1;
+        if (self.edgeHighlight && self.edgeHighlight.alpha != 1) self.edgeHighlight.alpha = 1;
     };
     if (self.settingsPanel || UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
     else [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
