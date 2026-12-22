@@ -344,10 +344,10 @@ static void RTLCAnimateLegacyPopover(UIViewController *controller, BOOL opening)
     opacity.fromValue = opening ? @0 : @1;
     opacity.toValue = opening ? @1 : @0;
     CAAnimationGroup *group = [CAAnimationGroup animation];
-    group.animations = @[scale, opacity];
     group.duration = opening ? 0.20 : 0.14;
     scale.duration = group.duration;
     opacity.duration = group.duration;
+    group.animations = @[scale, opacity];
     group.timingFunction = [CAMediaTimingFunction functionWithName:opening ? kCAMediaTimingFunctionEaseOut : kCAMediaTimingFunctionEaseIn];
     group.removedOnCompletion = opening;
     group.fillMode = opening ? kCAFillModeBackwards : kCAFillModeForwards;
