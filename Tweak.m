@@ -1796,6 +1796,23 @@ static char RTLCGeometryContext;
     panel.previewIdle = NO;
     panel.appearanceTracking = NO;
 }
+- (void)updateLegacyOutlineColor {
+    if (self.usesNativeGlass || !self.edgeHighlight) return;
+    UIColor *stroke = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
+    self.edgeHighlight.layer.borderColor = stroke.CGColor;
+}
+
+// Keep the resolved CALayer color current on both older and newer iOS.
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [super traitCollectionDidChange:previousTraitCollection];
+#pragma clang diagnostic pop
+    if (!previousTraitCollection ||
+        [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self updateLegacyOutlineColor];
+    }
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.backgroundColor = UIColor.clearColor;
@@ -1853,15 +1870,15 @@ static char RTLCGeometryContext;
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     _settingsFeedback = [UISelectionFeedbackGenerator new];
     [_carrier addSubview:_glass];
-    // Liquid Glass supplies its own contour. Keep the old blur outline only
+    // Liquid Glass supplies its own contour. Use the adaptive separator only
     // when using the traditional material, including compatibility hosts.
     if (!_usesNativeGlass) {
         _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
         _edgeHighlight.userInteractionEnabled = NO;
         _edgeHighlight.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
         _edgeHighlight.layer.borderWidth = 0.5;
-        _edgeHighlight.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.26].CGColor;
         [_glass.contentView addSubview:_edgeHighlight];
+        [self updateLegacyOutlineColor];
     }
 
     RTLCEdgeTouch *touch = [[RTLCEdgeTouch alloc] initWithTarget:self action:@selector(onTouch:)];
@@ -1991,6 +2008,7 @@ static char RTLCGeometryContext;
         [self restorePlainAppearance];
         return;
     }
+    [self updateLegacyOutlineColor];
     // effectiveGeometry is KVO-observable since iOS 16; device notifications
     // and the delayed re-check in checkRotation remain as a fallback.
     if (@available(iOS 16.0, *)) {
