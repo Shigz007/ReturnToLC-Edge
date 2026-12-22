@@ -222,112 +222,26 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
 @interface RTLCSettingsSlider : UISlider
 @property(nonatomic) BOOL ignoresTrackingUntilNewTouch;
 @property(nonatomic) RTLCSliderTickFeedback tickFeedback;
-@property(nonatomic, strong) CAShapeLayer *visualTickLayer, *disabledVisualTickLayer;
 @end
 
 @implementation RTLCSettingsSlider
-// Decorative dots, never UIKit track ticks: preserve a continuous slider
-// and the native track/thumb on every supported iOS design.
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    NSInteger row = self.tag - 100;
-    if (row < 0 || row > 2 || self.maximumValue <= self.minimumValue) return;
-    CGRect bounds = self.bounds;
-    CGRect track = [self trackRectForBounds:bounds];
-    if (CGRectIsEmpty(track)) return;
-    CGRect first = [self thumbRectForBounds:bounds trackRect:track value:self.minimumValue];
-    CGRect last = [self thumbRectForBounds:bounds trackRect:track value:self.maximumValue];
-    CGRect thumb = [self thumbRectForBounds:bounds trackRect:track value:self.value];
-    // The dots sit just below the track, with their horizontal centers
-    // matching the system thumb's actual min/max travel (including RTL).
-    CGFloat diameter = 2.5;
-    CGFloat y = MIN(CGRectGetMaxY(track) + 5.5, CGRectGetMaxY(bounds) - diameter / 2);
-    CGRect covered = CGRectInset(thumb, self.isTracking ? -4 : -1, -1);
-    float enabledMax = self.maximumValue;
-    if (row == 2) {
-        if (@available(iOS 26.0, *)) {
-            UISliderTrackConfiguration *configuration = self.trackConfiguration;
-            if (configuration) enabledMax = configuration.maximumEnabledValue;
-        }
-    }
-
-    CGMutablePathRef enabled = CGPathCreateMutable();
-    CGMutablePathRef disabled = CGPathCreateMutable();
-    NSInteger lower = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
-    NSInteger upper = row == 0 ? RTLCFineSizeMax : RTLCFineOpacityMax;
-    for (NSInteger percent = lower; percent <= upper; percent += 10) {
-        float value = row == 2 ? RTLCIdleFraction((int)percent) : (float)percent;
-        if (value < self.minimumValue - 0.0001f || value > self.maximumValue + 0.0001f) continue;
-        CGFloat fraction = (value - self.minimumValue) / (self.maximumValue - self.minimumValue);
-        CGFloat x = CGRectGetMidX(first) + fraction * (CGRectGetMidX(last) - CGRectGetMidX(first));
-        CGRect dot = CGRectMake(x - diameter / 2, y - diameter / 2, diameter, diameter);
-        if (CGRectIntersectsRect(covered, dot)) continue;
-        CGMutablePathRef path = self.enabled && value <= enabledMax + 0.0001f ? enabled : disabled;
-        CGPathAddEllipseInRect(path, NULL, dot);
-    }
-    if (!self.visualTickLayer) {
-        self.visualTickLayer = [CAShapeLayer layer];
-        self.disabledVisualTickLayer = [CAShapeLayer layer];
-        [self.layer addSublayer:self.visualTickLayer];
-        [self.layer addSublayer:self.disabledVisualTickLayer];
-    }
-    UIColor *color = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.visualTickLayer.frame = bounds;
-    self.disabledVisualTickLayer.frame = bounds;
-    self.visualTickLayer.contentsScale = self.disabledVisualTickLayer.contentsScale = MAX(1, self.traitCollection.displayScale);
-    self.visualTickLayer.fillColor = color.CGColor;
-    self.disabledVisualTickLayer.fillColor = [color colorWithAlphaComponent:CGColorGetAlpha(color.CGColor) * 0.45].CGColor;
-    self.visualTickLayer.path = enabled;
-    self.disabledVisualTickLayer.path = disabled;
-    [CATransaction commit];
-    CGPathRelease(enabled);
-    CGPathRelease(disabled);
-}
-- (void)setValue:(float)value {
-    [super setValue:value];
-    [self setNeedsLayout];
-}
-- (void)setValue:(float)value animated:(BOOL)animated {
-    [super setValue:value animated:animated];
-    [self setNeedsLayout];
-}
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    [super traitCollectionDidChange:previousTraitCollection];
-#pragma clang diagnostic pop
-    [self setNeedsLayout];
-}
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     self.ignoresTrackingUntilNewTouch = NO;
-    BOOL tracking = [super beginTrackingWithTouch:touch withEvent:event];
-    [self setNeedsLayout];
-    return tracking;
+    return [super beginTrackingWithTouch:touch withEvent:event];
 }
 - (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
-    BOOL tracking = self.ignoresTrackingUntilNewTouch ? NO : [super continueTrackingWithTouch:touch withEvent:event];
-    [self setNeedsLayout];
-    return tracking;
+    return self.ignoresTrackingUntilNewTouch ? NO : [super continueTrackingWithTouch:touch withEvent:event];
 }
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     if (!self.ignoresTrackingUntilNewTouch) [super endTrackingWithTouch:touch withEvent:event];
-    [self setNeedsLayout];
-}
-- (void)cancelTrackingWithEvent:(UIEvent *)event {
-    [super cancelTrackingWithEvent:event];
-    [self setNeedsLayout];
 }
 - (void)accessibilityIncrement {
     self.ignoresTrackingUntilNewTouch = NO;
     [super accessibilityIncrement];
-    [self setNeedsLayout];
 }
 - (void)accessibilityDecrement {
     self.ignoresTrackingUntilNewTouch = NO;
     [super accessibilityDecrement];
-    [self setNeedsLayout];
 }
 @end
 
@@ -1035,7 +949,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         slider.maximumValue = max > 0 ? max : 1;
     }
     slider.enabled = max > 0;
-    [slider setNeedsLayout];
 }
 - (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync {
     const NSInteger value = [self appearancePercent:row];
