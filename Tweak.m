@@ -519,7 +519,24 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 - (void)updateEditingStateForCell:(UITableViewCell *)cell section:(NSInteger)section {
     BOOL locked = [self locksSettingsInSection:section];
     cell.userInteractionEnabled = !locked;
-    cell.contentView.alpha = locked && section != RTLCAppearanceSection ? 0.42 : 1.0;
+    // Apply a single semantic disabled text color, not a second alpha multiplier.
+    // Keep UIKit's normal automatic configuration updates when editing is allowed.
+    if (section == RTLCBehaviorSection || section == RTLCEntrySection || section == RTLCCaptureSection) {
+        UIListContentConfiguration *style = (UIListContentConfiguration *)cell.contentConfiguration;
+        if ([style isKindOfClass:UIListContentConfiguration.class]) {
+            cell.automaticallyUpdatesContentConfiguration = !locked;
+            style = [style copy];
+            if (locked) {
+                style.textProperties.color = UIColor.tertiaryLabelColor;
+                style.textProperties.colorTransformer = nil;
+            } else {
+                UIListContentConfiguration *normal = [UIListContentConfiguration cellConfiguration];
+                style.textProperties.color = normal.textProperties.color;
+                style.textProperties.colorTransformer = normal.textProperties.colorTransformer;
+            }
+            cell.contentConfiguration = style;
+        }
+    }
     // UIKit may manage accessory alpha and reset buttons live outside contentView.
     // Apply the actual disabled state directly to each control instead.
     if (section == RTLCAppearanceSection) {
