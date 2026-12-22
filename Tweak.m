@@ -402,7 +402,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
-    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCSyncSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
+    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
 };
 
 static const NSInteger RTLCResetButtonTagBase = 400;
@@ -485,7 +485,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RTLCSectionCount; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == RTLCGlobalSection) return self.sharingEnabled ? 2 : 1;
+    if (section == RTLCGlobalSection) return self.sharingEnabled ? 3 : 2;
     if (section == RTLCBehaviorSection) return self.idleRetraction ? 5 : 3;
     if (section == RTLCEntrySection) return 2;
     if (section == RTLCPartialResetSection) return RTLCResetAll;
@@ -1071,6 +1071,9 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:RTLCEntrySection];
     [self configureTimingCell:[self.tableView cellForRowAtIndexPath:path] kind:self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold];
 }
+- (NSIndexPath *)syncRowPath {
+    return [NSIndexPath indexPathForRow:self.sharingEnabled ? 2 : 1 inSection:RTLCGlobalSection];
+}
 - (BOOL)usesGlobalSettings {
     return self.sharingEnabled && !self.sharingExcluded;
 }
@@ -1113,13 +1116,13 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section == RTLCSyncSection) return self.sharingAvailable ? path : nil;
+    if ([path isEqual:[self syncRowPath]]) return self.sharingAvailable ? path : nil;
     BOOL timing = (path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1);
     return timing ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.section == RTLCSyncSection) {
+    if ([path isEqual:[self syncRowPath]]) {
         [self confirmProfileSync];
         return;
     }
@@ -1207,7 +1210,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    if (path.section == RTLCSyncSection) {
+    if ([path isEqual:[self syncRowPath]]) {
         content.text = [self syncTitleForGlobal:[self usesGlobalSettings]];
         content.textProperties.color = self.sharingAvailable ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
         content.textProperties.numberOfLines = 0;
@@ -1423,7 +1426,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         [self syncVisibleSettingSwitch:self.captureRequested section:RTLCCaptureSection row:0];
         [self syncVisibleSettingSwitch:self.sharingEnabled section:RTLCGlobalSection row:0];
         if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:RTLCGlobalSection row:1];
-        [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:RTLCSyncSection]] withRowAnimation:UITableViewRowAnimationNone];
+        [self.tableView reloadRowsAtIndexPaths:@[[self syncRowPath]] withRowAnimation:UITableViewRowAnimationNone];
         [self.tableView layoutIfNeeded];
     }];
 }
