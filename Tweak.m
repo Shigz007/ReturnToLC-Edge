@@ -1673,6 +1673,7 @@ static char RTLCGeometryContext;
 @property(nonatomic) NSUInteger geometryGeneration;
 @property(nonatomic, strong) UIView *carrier;
 @property(nonatomic, strong) UIVisualEffectView *glass;
+@property(nonatomic) BOOL usesNativeGlass;
 @property(nonatomic, strong) UIView *edgeHighlight;
 @property(nonatomic) BOOL leading;
 @property(nonatomic) CGFloat fraction;
@@ -1816,7 +1817,8 @@ static char RTLCGeometryContext;
 
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
     _carrier.alpha = _activePercent / 100.0;
-    if (!RTLCUsesModernDesign()) {
+    _usesNativeGlass = RTLCUsesModernDesign();
+    if (!_usesNativeGlass) {
         _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
         _carrier.layer.shadowRadius = 2.5;
         _carrier.layer.shadowOpacity = 0.22;
@@ -1827,11 +1829,15 @@ static char RTLCGeometryContext;
     [self addSubview:_carrier];
 
     if (@available(iOS 26.0, *)) {
-        UIGlassEffect *material = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-        material.interactive = YES;
-        _glass = [[UIVisualEffectView alloc] initWithEffect:material];
-        _glass.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
-    } else {
+        if (_usesNativeGlass) {
+            UIGlassEffect *material = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+            material.interactive = YES;
+            _glass = [[UIVisualEffectView alloc] initWithEffect:material];
+            _glass.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
+        }
+    }
+    if (!_glass) {
+        _usesNativeGlass = NO;
         _glass = [[UIVisualEffectView alloc] initWithEffect:
                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
         _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
@@ -1847,12 +1853,9 @@ static char RTLCGeometryContext;
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     _settingsFeedback = [UISelectionFeedbackGenerator new];
     [_carrier addSubview:_glass];
-    // Liquid Glass supplies its own contour; adding a white border makes the
-    // edge visible during native material transitions. Keep the legacy blur
-    // outline only on systems without UIGlassEffect.
-    if (@available(iOS 26.0, *)) {
-        // Use the system glass contour.
-    } else {
+    // Liquid Glass supplies its own contour. Keep the old blur outline only
+    // when using the traditional material, including compatibility hosts.
+    if (!_usesNativeGlass) {
         _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
         _edgeHighlight.userInteractionEnabled = NO;
         _edgeHighlight.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
@@ -2041,7 +2044,7 @@ static char RTLCGeometryContext;
         }
         self.edgeHighlight.frame = bounds;
         self.edgeHighlight.layer.cornerRadius = width / 2;
-        if (@available(iOS 26.0, *)) {} else self.glass.layer.cornerRadius = width / 2;
+        if (!self.usesNativeGlass) self.glass.layer.cornerRadius = width / 2;
     }];
     if (self.captureCanvas) self.captureAttempted = NO;
     [self setNeedsLayout];
