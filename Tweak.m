@@ -370,7 +370,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
-@property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded, sharingHasProfile;
+@property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
 @property(nonatomic, copy) BOOL (^onSync)(BOOL usingGlobal);
 @property(nonatomic) BOOL doubleTapSettings;
 @property(nonatomic, copy) void (^onSettingsGestureChange)(BOOL doubleTap);
@@ -1076,7 +1076,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 }
 - (NSString *)syncTitleForGlobal:(BOOL)usingGlobal {
     return usingGlobal ? RTLCText(@"同步到此 App 独立设置",
-        @"Sync to This App's Individual Settings", @"同步至此 App 獨立設定", @"この App の個別設定に同期", @"이 앱의 개별 설정에 동기화")
+        @"Sync to This App's Settings", @"同步至此 App 獨立設定", @"この App の個別設定に同期", @"이 앱의 개별 설정에 동기화")
         : RTLCText(@"同步到全局设置",
         @"Sync to Global Settings", @"同步至全域設定", @"グローバル設定に同期", @"전역 설정에 동기화");
 }
@@ -1085,15 +1085,15 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     BOOL usingGlobal = [self usesGlobalSettings];
     NSString *message = usingGlobal
         ? RTLCText(@"用全局设置覆盖当前 App 的独立设置，不影响其他 App。",
-            @"Replace this app's individual settings with the global settings, without affecting other apps.",
+            @"Overwrite this app's per-app settings with the global settings. Other apps won't be affected.",
             @"用全域設定覆蓋目前 App 的獨立設定，不影響其他 App。",
             @"グローバル設定でこの App の個別設定を上書きします。他の App には影響しません。",
-            @"전역 설정으로 현재 앱의 개별 설정을 덮어씁니다. 다른 앱에는 영향을 주지 않습니다.")
+            @"전역 설정으로 이 앱의 개별 설정을 덮어씁니다. 다른 앱에는 영향을 주지 않습니다.")
         : RTLCText(@"用当前 App 的设置覆盖全局设置，不影响其他 App 的独立设置。",
-            @"Replace the global settings with this app's settings, without affecting other apps' individual settings.",
+            @"Overwrite the global settings with this app's settings. Other apps' per-app settings won't be affected.",
             @"用目前 App 的設定覆蓋全域設定，不影響其他 App 的獨立設定。",
             @"この App の設定でグローバル設定を上書きします。他の App の個別設定には影響しません。",
-            @"현재 앱의 설정으로 전역 설정을 덮어씁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
+            @"이 앱의 설정으로 전역 설정을 덮어씁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self syncTitleForGlobal:usingGlobal]
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소")
@@ -1451,28 +1451,28 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     switch (scope) {
         case RTLCResetPosition:
             message = RTLCText(@"将停靠位置恢复默认，不影响外观和操作设置。",
-                @"Reset the dock position to its default without affecting appearance or behavior settings.",
-                @"將停靠位置恢復預設，不影響外觀和操作設定。",
-                @"配置位置を初期値に戻します。外観や操作設定には影響しません。",
-                @"도킹 위치를 기본값으로 되돌립니다. 외관 및 동작 설정에는 영향을 주지 않습니다.");
+                @"Reset the docking position to default without affecting appearance or control settings.",
+                @"將停靠位置恢復預設，不影響外觀與操作設定。",
+                @"配置位置を初期設定に戻します。外観や操作設定には影響しません。",
+                @"배치 위치를 기본값으로 되돌립니다. 외관이나 조작 설정에는 영향을 주지 않습니다.");
             break;
         case RTLCResetAppearance:
             message = RTLCText(@"将侧键大小和不透明度恢复默认，不影响停靠位置和操作设置。",
-                @"Reset the edge button size and opacity to defaults without affecting its dock position or behavior settings.",
-                @"將側鍵大小和不透明度恢復預設，不影響停靠位置和操作設定。",
-                @"エッジボタンのサイズと不透明度を初期値に戻します。配置位置や操作設定には影響しません。",
-                @"엣지 버튼의 크기와 불투명도를 기본값으로 되돌립니다. 도킹 위치 및 동작 설정에는 영향을 주지 않습니다.");
+                @"Reset button size and opacity to defaults without affecting position or control settings.",
+                @"將側鍵大小與不透明度恢復預設，不影響停靠位置與操作設定。",
+                @"ボタンサイズと不透明度を初期設定に戻します。配置位置や操作設定には影響しません。",
+                @"버튼 크기와 불투명도를 기본값으로 되돌립니다. 배치 위치나 조작 설정에는 영향을 주지 않습니다.");
             break;
         case RTLCResetBehavior:
             message = RTLCText(@"将侧键行为和进入设置方式恢复默认，不影响截屏和录屏隐藏。",
-                @"Reset edge button behavior and the settings trigger to defaults without affecting screenshot and recording hiding.",
-                @"將側鍵行為和進入設定方式恢復預設，不影響截圖和螢幕錄影隱藏。",
-                @"エッジボタンの動作と設定の開き方を初期値に戻します。スクリーンショットや画面収録での非表示には影響しません。",
+                @"Reset edge button behavior and Open Settings options to defaults without affecting screenshot and recording hiding.",
+                @"將側鍵行為與進入設定方式恢復預設，不影響截圖和螢幕錄影隱藏。",
+                @"エッジボタンの動作と設定の開き方を初期設定に戻します。スクリーンショット・画面収録での非表示には影響しません。",
                 @"엣지 버튼 동작과 설정 열기 방식을 기본값으로 되돌립니다. 스크린샷 및 화면 기록 숨기기에는 영향을 주지 않습니다.");
             break;
         case RTLCResetAll:
             message = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
-                @"Reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' individual settings.",
+                @"Reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' per-app settings.",
                 @"將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
                 @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
                 @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
@@ -1622,7 +1622,6 @@ static char RTLCGeometryContext;
     panel.sharingAvailable = self.sharedProfileURL != nil && self.sharedAppID.length > 0;
     panel.sharingEnabled = RTLCSharedEnabled(state);
     panel.sharingExcluded = RTLCSharedExcluded(state, self.sharedAppID);
-    panel.sharingHasProfile = RTLCSharedHasProfile(state);
     panel.idleRetraction = self.idleRetraction;
     panel.idleDelay = self.idleDelay;
     panel.dragHold = self.dragHold;
@@ -2410,7 +2409,6 @@ static char RTLCGeometryContext;
                 return RTLCSharedReplaceFromLocal(shared, overlay.sharedAppID, local);
             });
         }
-        if (saved) settings.sharingHasProfile = YES;
         return saved;
     };
     panel.onReset = ^BOOL(RTLCResetScope scope) {
