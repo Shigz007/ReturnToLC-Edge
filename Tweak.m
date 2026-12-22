@@ -462,7 +462,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.row < 0 || path.row >= self.choices.count) return;
+    if (path.row < 0 || (NSUInteger)path.row >= self.choices.count) return;
     self.selectedRow = path.row;
     if (self.onChoice) self.onChoice(path.row);
     [self dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
