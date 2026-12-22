@@ -444,6 +444,8 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 }
 @end
 
+static const NSInteger RTLCResetButtonTagBase = 400;
+
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -490,11 +492,66 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     return [self showsGlobalNotice] && section != RTLCNoticeSection &&
            section != RTLCGlobalSection && section != RTLCFullResetSection;
 }
+- (void)applyEditingStateToButton:(UIButton *)button locked:(BOOL)locked color:(UIColor *)color {
+    if (!button) return;
+    button.enabled = !locked;
+    UIButtonConfiguration *style = button.configuration;
+    if (style) {
+        style.baseForegroundColor = locked ? UIColor.tertiaryLabelColor : color;
+        if (style.attributedTitle.length) {
+            NSMutableAttributedString *title = [style.attributedTitle mutableCopy];
+            NSRange range = NSMakeRange(0, title.length);
+            if (locked) [title addAttribute:NSForegroundColorAttributeName value:UIColor.tertiaryLabelColor range:range];
+            else [title removeAttribute:NSForegroundColorAttributeName range:range];
+            style.attributedTitle = title;
+        }
+        button.configuration = style;
+    }
+}
+- (void)updateResetButtonsInView:(UIView *)view locked:(BOOL)locked {
+    for (NSInteger scope = RTLCResetPosition; scope <= RTLCResetAll; ++scope) {
+        UIButton *button = (UIButton *)[view viewWithTag:RTLCResetButtonTagBase + scope];
+        if (![button isKindOfClass:UIButton.class]) continue;
+        [button setTitleColor:UIColor.tertiaryLabelColor forState:UIControlStateDisabled];
+        button.enabled = !locked;
+    }
+}
 - (void)updateEditingStateForCell:(UITableViewCell *)cell section:(NSInteger)section {
     BOOL locked = [self locksSettingsInSection:section];
     cell.userInteractionEnabled = !locked;
-    cell.contentView.alpha = locked ? 0.42 : 1.0;
-    cell.accessoryView.alpha = locked ? 0.42 : 1.0;
+    cell.contentView.alpha = locked && section != RTLCAppearanceSection ? 0.42 : 1.0;
+    // UIKit may manage accessory alpha and reset buttons live outside contentView.
+    // Apply the actual disabled state directly to each control instead.
+    if (section == RTLCAppearanceSection) {
+        for (NSInteger row = 0; row < 3; ++row) {
+            UILabel *label = (UILabel *)[cell.contentView viewWithTag:300 + row];
+            label.textColor = locked ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+            UISlider *slider = (UISlider *)[cell.contentView viewWithTag:100 + row];
+            slider.enabled = !locked && (row != 2 || RTLCIdleFraction(self.activePercent) > 0);
+            UIButton *number = (UIButton *)[cell.contentView viewWithTag:200 + row];
+            [self applyEditingStateToButton:number locked:locked color:UIColor.secondaryLabelColor];
+        }
+    } else if (section == RTLCBehaviorSection || section == RTLCEntrySection || section == RTLCCaptureSection) {
+        UIView *accessory = cell.accessoryView;
+        if ([accessory isKindOfClass:UISwitch.class]) {
+            UISwitch *toggle = (UISwitch *)accessory;
+            toggle.onTintColor = locked ? UIColor.systemGray3Color : nil;
+            toggle.enabled = !locked;
+        } else if ([accessory isKindOfClass:UIButton.class]) {
+            UIButton *menu = (UIButton *)accessory;
+            menu.tintColor = locked ? UIColor.tertiaryLabelColor : UIColor.secondaryLabelColor;
+            [self applyEditingStateToButton:menu locked:locked color:UIColor.secondaryLabelColor];
+        } else if ([accessory isKindOfClass:UIStackView.class]) {
+            for (UIView *child in ((UIStackView *)accessory).arrangedSubviews) {
+                if ([child isKindOfClass:UIButton.class])
+                    [self applyEditingStateToButton:(UIButton *)child locked:locked color:UIColor.labelColor];
+                else if ([child isKindOfClass:UILabel.class])
+                    ((UILabel *)child).textColor = locked ? UIColor.tertiaryLabelColor : UIColor.secondaryLabelColor;
+            }
+        }
+    } else if (section == RTLCPartialResetSection || section == RTLCFullResetSection) {
+        [self updateResetButtonsInView:cell locked:locked];
+    }
     if (locked) cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
     else cell.accessibilityTraits &= ~UIAccessibilityTraitNotEnabled;
 }
@@ -843,7 +900,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     } else {
         slider.maximumValue = max > 0 ? max : 1;
     }
-    slider.enabled = max > 0;
+    slider.enabled = max > 0 && ![self showsGlobalNotice];
 }
 - (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync {
     const NSInteger value = [self appearancePercent:row];
@@ -1002,6 +1059,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         slider.trackConfiguration = track;
     }
     if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
+    else slider.enabled = ![self showsGlobalNotice];
     slider.value = row == 2 ? RTLCIdleFraction((int)[self appearancePercent:row]) : [self appearancePercent:row];
     slider.accessibilityLabel = [self appearanceName:row];
     slider.accessibilityValue = RTLCPercent((int)[self appearancePercent:row]);
@@ -1039,6 +1097,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     label.adjustsFontForContentSizeCategory = YES;
     label.numberOfLines = 0;
     label.text = name;
+    label.tag = 300 + row;
 
     UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
@@ -1153,6 +1212,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
     chip.accessibilityValue = RTLCTimingValue(value);
     CGSize intrinsic = [accessory systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
     accessory.bounds = CGRectMake(0, 0, ceil(intrinsic.width), ceil(intrinsic.height));
+    [self updateEditingStateForCell:cell section:kind == RTLCTimingIdle || kind == RTLCTimingDrag ? RTLCBehaviorSection : RTLCEntrySection];
     [cell setNeedsLayout];
 }
 - (void)refreshTimingRows {
@@ -1361,7 +1421,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
         [reset setTitle:content.text forState:UIControlStateNormal];
         reset.isAccessibilityElement = YES;
         reset.exclusiveTouch = NO;
-        reset.tag = scope;
+        reset.tag = RTLCResetButtonTagBase + scope;
         [reset addTarget:self action:@selector(restoreDefaults:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [cell addSubview:reset];
         [NSLayoutConstraint activateConstraints:@[
@@ -1523,7 +1583,7 @@ typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
 }
 
 - (void)restoreDefaults:(UIButton *)sender {
-    RTLCResetScope scope = (RTLCResetScope)sender.tag;
+    RTLCResetScope scope = (RTLCResetScope)(sender.tag - RTLCResetButtonTagBase);
     if (![self showsGlobalNotice]) {
         [self performRestoreDefaults:scope];
         return;
