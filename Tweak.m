@@ -1224,6 +1224,41 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 - (NSInteger)valueForTimingKind:(RTLCTimingKind)kind {
     return kind == RTLCTimingIdle ? self.idleDelay : kind == RTLCTimingHold ? self.settingsHold : kind == RTLCTimingDrag ? self.dragHold : self.settingsDouble;
 }
+- (void)applyTimingValue:(NSInteger)value kind:(RTLCTimingKind)kind {
+    value = RTLCTimingClamp(kind, value);
+    if (value == [self valueForTimingKind:kind]) return;
+    if (kind == RTLCTimingIdle) self.idleDelay = value;
+    else if (kind == RTLCTimingDrag) self.dragHold = value;
+    else if (kind == RTLCTimingHold) self.settingsHold = value;
+    else self.settingsDouble = value;
+    if (self.onTimingChange) self.onTimingChange(kind, value);
+    [self refreshTimingRows];
+}
+- (UIMenu *)timingMenuForKind:(RTLCTimingKind)kind {
+    NSInteger selected = [self valueForTimingKind:kind];
+    NSMutableArray<NSNumber *> *values = [NSMutableArray array];
+    for (NSInteger value = RTLCTimingMin(kind); value <= RTLCTimingMax(kind); value += RTLCTimingStep(kind))
+        [values addObject:@(value)];
+    // Honor an earlier stored off-step value instead of silently rounding it.
+    if (![values containsObject:@(selected)]) {
+        [values addObject:@(selected)];
+        [values sortUsingSelector:@selector(compare:)];
+    }
+    NSMutableArray<UIAction *> *actions = [NSMutableArray arrayWithCapacity:values.count];
+    __weak RTLCSettingsController *weakPanel = self;
+    for (NSNumber *number in values) {
+        NSInteger value = number.integerValue;
+        NSString *title = kind == RTLCTimingIdle ? RTLCTimingCompactDigits(value) : RTLCTimingDigits(value);
+        UIAction *item = [UIAction actionWithTitle:title image:nil identifier:nil
+            handler:^(__kindof UIAction *action) {
+                [weakPanel applyTimingValue:value kind:kind];
+            }];
+        item.state = selected == value ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:item];
+    }
+    // UIKit controls menu width and transition; no extra title, unit, or icons.
+    return [UIMenu menuWithTitle:@"" children:actions];
+}
 - (void)configureTimingCell:(UITableViewCell *)cell kind:(RTLCTimingKind)kind {
     if (![cell isKindOfClass:RTLCTimingCell.class]) return;
     RTLCTimingCell *timing = (RTLCTimingCell *)cell;
@@ -1241,6 +1276,15 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
                                                           attributes:@{NSFontAttributeName: font}];
     chip.configuration = style;
     chip.tag = kind;
+    BOOL legacy = RTLCNeedsLegacyChoiceList();
+    chip.menu = legacy ? nil : [self timingMenuForKind:kind];
+    chip.showsMenuAsPrimaryAction = !legacy;
+    if (@available(iOS 16.0, *)) {
+        chip.preferredMenuElementOrder = UIContextMenuConfigurationElementOrderFixed;
+        // Keep the custom numeric capsule title and update it via the same
+        // setting handler used by the compatibility wheel.
+        chip.changesSelectionAsPrimaryAction = NO;
+    }
     chip.accessibilityLabel = timing.timingLabel.text;
     chip.accessibilityValue = RTLCTimingValue(value);
     [cell setNeedsLayout];
@@ -1305,21 +1349,14 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if ([path isEqual:[self syncRowPath]]) [self confirmProfileSync];
 }
 - (void)openTimingPicker:(UIButton *)chip {
-    if (!chip.window || self.presentedViewController) return;
+    if (!RTLCNeedsLegacyChoiceList() || !chip.window || self.presentedViewController) return;
     RTLCTimingKind kind = (RTLCTimingKind)chip.tag;
     RTLCTimingPicker *chooser = [RTLCTimingPicker new];
     chooser.kind = kind;
     chooser.initialValue = [self valueForTimingKind:kind];
     __weak RTLCSettingsController *weakPanel = self;
     chooser.onValueChange = ^(NSInteger value) {
-        RTLCSettingsController *panel = weakPanel;
-        if (!panel || value == [panel valueForTimingKind:kind]) return;
-        if (kind == RTLCTimingIdle) panel.idleDelay = value;
-        else if (kind == RTLCTimingDrag) panel.dragHold = value;
-        else if (kind == RTLCTimingHold) panel.settingsHold = value;
-        else panel.settingsDouble = value;
-        if (panel.onTimingChange) panel.onTimingChange(kind, value);
-        [panel refreshTimingRows];
+        [weakPanel applyTimingValue:value kind:kind];
     };
     UIFont *wheelFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2]
                          scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightRegular]
@@ -1451,7 +1488,8 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
         RTLCTimingKind kind = path.section == RTLCBehaviorSection ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle) : (self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
         RTLCTimingCell *timing = [[RTLCTimingCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        [timing.valueButton addTarget:self action:@selector(openTimingPicker:) forControlEvents:UIControlEventPrimaryActionTriggered];
+        if (RTLCNeedsLegacyChoiceList())
+            [timing.valueButton addTarget:self action:@selector(openTimingPicker:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [self configureTimingCell:timing kind:kind];
         return timing;
     }
