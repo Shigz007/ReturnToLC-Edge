@@ -1361,7 +1361,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if (path.section == RTLCShadowPreviewSection) {
-        content.text = RTLCText(@"侧键阴影（仅测试）", @"Edge Button Shadow (Test)", @"側鍵陰影（僅測試）", @"エッジボタンの影（テスト）", @"엣지 버튼 그림자 (테스트)");
+        content.text = RTLCText(@"额外阴影（仅测试）", @"Additional Shadow (Test)", @"額外陰影（僅測試）", @"追加の影（テスト）", @"추가 그림자 (테스트)");
         UISwitch *toggle = [UISwitch new];
         toggle.on = self.shadowPreviewEnabled;
         toggle.accessibilityLabel = content.text;
@@ -1859,14 +1859,6 @@ static char RTLCGeometryContext;
     _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
     _carrier.alpha = _activePercent / 100.0;
     _usesNativeGlass = RTLCUsesModernDesign();
-    if (!_usesNativeGlass) {
-        _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
-        _carrier.layer.shadowRadius = 2.5;
-        _carrier.layer.shadowOpacity = 0.22;
-        _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
-                                                                cornerRadius:RTLCFineSizeWidth(self.sizePercent) / 2].CGPath;
-    }
-    _originalShadowOpacity = _carrier.layer.shadowOpacity;
     [self addSubview:_carrier];
 
     if (@available(iOS 26.0, *)) {
@@ -1884,6 +1876,14 @@ static char RTLCGeometryContext;
         _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
         _glass.clipsToBounds = YES;
     }
+    // The native glass keeps its own optics. The extra carrier shadow is
+    // off by default in modern design and enabled only for the test switch.
+    _carrier.layer.shadowColor = UIColor.blackColor.CGColor;
+    _carrier.layer.shadowRadius = 2.5;
+    _carrier.layer.shadowOpacity = _usesNativeGlass ? 0 : 0.22;
+    _carrier.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_carrier.bounds
+                                                            cornerRadius:RTLCFineSizeWidth(self.sizePercent) / 2].CGPath;
+    _originalShadowOpacity = _carrier.layer.shadowOpacity;
     _glass.frame = _carrier.bounds;
     if (@available(iOS 17.5, *)) {
         _holdFeedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid
@@ -1951,10 +1951,10 @@ static char RTLCGeometryContext;
 - (void)accessibilityChanged:(NSNotification *)note {
     if (!self.suspended) { [self cancelInteraction]; [self wake]; }
 }
-// Keep the legacy shadow pointing inward as the carrier crosses the screen.
+// Keep the supplemental shadow pointing inward as the carrier crosses the screen.
 - (void)moveCarrierToCenter:(CGPoint)center {
     self.carrier.center = center;
-    if (self.usesNativeGlass) return;
+    if (self.usesNativeGlass && self.originalShadowOpacity <= 0) return;
     CGRect area = [self safeMovementArea];
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
@@ -2570,14 +2570,15 @@ static char RTLCGeometryContext;
     [self applyProfileToPanel:panel state:state];
     __weak RTLCEdgeOverlay *weakOverlay = self;
     __weak RTLCSettingsController *weakPanel = panel;
-    panel.shadowPreviewAvailable = !self.usesNativeGlass;
+    panel.shadowPreviewAvailable = self.usesNativeGlass;
     panel.shadowPreviewEnabled = self.originalShadowOpacity > 0;
     panel.onShadowPreviewChange = ^(BOOL enabled) {
         RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay || overlay.usesNativeGlass) return;
+        if (!overlay || !overlay.usesNativeGlass) return;
         // Temporary process-local comparison; no shared or per-app setting changes.
         overlay.originalShadowOpacity = enabled ? 0.22 : 0;
         [UIView performWithoutAnimation:^{
+            [overlay moveCarrierToCenter:overlay.carrier.center];
             overlay.carrier.layer.shadowOpacity = overlay.captureCanvas ? 0 : overlay.originalShadowOpacity;
         }];
     };
