@@ -1941,21 +1941,23 @@ static char RTLCGeometryContext;
         _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
         _glass.clipsToBounds = YES;
     }
-    // Render the shadow in its own cached layer beneath the material. Only
-    // the shadow is rasterized, never the live blur or glass above it.
-    _shadowClipLayer = [CALayer layer];
-    _shadowClipLayer.mask = [CAShapeLayer layer];
-    _shadowLayer = [CALayer layer];
-    _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
-    _shadowLayer.shadowRadius = 2.5;
-    _shadowLayer.shadowOpacity = 0.22;
-    _shadowLayer.shadowOffset = CGSizeZero;
-    _shadowLayer.shouldRasterize = YES;
-    _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
-    _originalShadowOpacity = _shadowLayer.shadowOpacity;
-    [_shadowClipLayer addSublayer:_shadowLayer];
-    [_carrier.layer insertSublayer:_shadowClipLayer atIndex:0];
-    [self updateShadowGeometry];
+    // Native Liquid Glass provides its own optics and never receives a
+    // supplemental shadow. Keep the hollow shadow only for traditional blur.
+    if (!_usesNativeGlass) {
+        _shadowClipLayer = [CALayer layer];
+        _shadowClipLayer.mask = [CAShapeLayer layer];
+        _shadowLayer = [CALayer layer];
+        _shadowLayer.shadowColor = UIColor.blackColor.CGColor;
+        _shadowLayer.shadowRadius = 2.5;
+        _shadowLayer.shadowOpacity = 0.22;
+        _shadowLayer.shadowOffset = CGSizeZero;
+        _shadowLayer.shouldRasterize = YES;
+        _shadowLayer.rasterizationScale = MAX(1, self.traitCollection.displayScale);
+        _originalShadowOpacity = _shadowLayer.shadowOpacity;
+        [_shadowClipLayer addSublayer:_shadowLayer];
+        [_carrier.layer insertSublayer:_shadowClipLayer atIndex:0];
+        [self updateShadowGeometry];
+    }
     _glass.frame = _carrier.bounds;
     if (@available(iOS 17.5, *)) {
         _holdFeedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid
@@ -2025,13 +2027,18 @@ static char RTLCGeometryContext;
 }
 // Clip the supplemental shadow to the exterior of the capsule only.
 - (void)updateShadowGeometry {
+    if (!self.shadowLayer || !self.shadowClipLayer) return;
     CGRect bounds = self.carrier.bounds;
     const CGFloat padding = 16;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.shadowClipLayer.frame = CGRectInset(bounds, -padding, -padding);
     CGRect outer = self.shadowClipLayer.bounds;
-    CGRect hole = CGRectInset(outer, padding, padding);
+    CGRect silhouette = CGRectInset(outer, padding, padding);
+    // The shadow path follows the material's silhouette, but the cutout
+    // extends one point outside it to avoid any dark antialiasing fringe
+    // showing through the translucent face during press and stretch.
+    CGRect hole = CGRectInset(silhouette, -1.0, -1.0);
     UIBezierPath *ring = [UIBezierPath bezierPathWithRect:outer];
     [ring appendPath:[UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:CGRectGetWidth(hole) / 2]];
     CAShapeLayer *mask = (CAShapeLayer *)self.shadowClipLayer.mask;
@@ -2040,14 +2047,15 @@ static char RTLCGeometryContext;
     mask.fillColor = UIColor.whiteColor.CGColor;
     mask.path = ring.CGPath;
 
-    self.shadowLayer.frame = hole;
+    self.shadowLayer.frame = silhouette;
     self.shadowLayer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.shadowLayer.bounds
-                                                            cornerRadius:CGRectGetWidth(hole) / 2].CGPath;
+                                                            cornerRadius:CGRectGetWidth(silhouette) / 2].CGPath;
     [CATransaction commit];
 }
 // Keep the supplemental shadow pointing inward as the carrier crosses the screen.
 - (void)moveCarrierToCenter:(CGPoint)center {
     if (!CGPointEqualToPoint(self.carrier.center, center)) self.carrier.center = center;
+    if (!self.shadowLayer) return;
     CGRect area = [self safeMovementArea];
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
@@ -2486,7 +2494,7 @@ static char RTLCGeometryContext;
     CGPoint p = self.carrier.center;
     CGFloat initial = RTLCSpringSpeed(destination.x - p.x, destination.y - p.y, v.x, v.y);
     CALayer *shownShadow = self.shadowLayer.presentationLayer;
-    CGPoint oldShadow = shownShadow ? shownShadow.position : self.shadowLayer.position;
+    CGPoint oldShadow = shownShadow ? shownShadow.position : (self.shadowLayer ? self.shadowLayer.position : CGPointZero);
     [self.shadowLayer removeAnimationForKey:@"position"];
     void (^layout)(void) = ^{
         self.carrier.transform = CGAffineTransformIdentity;
@@ -2497,7 +2505,7 @@ static char RTLCGeometryContext;
         [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
                             options:animationOptions animations:layout completion:nil];
         CAAnimation *motion = [self.carrier.layer animationForKey:@"position"];
-        if ([motion isKindOfClass:CABasicAnimation.class] && !CGPointEqualToPoint(oldShadow, self.shadowLayer.position)) {
+        if (self.shadowLayer && [motion isKindOfClass:CABasicAnimation.class] && !CGPointEqualToPoint(oldShadow, self.shadowLayer.position)) {
             CABasicAnimation *shadowMotion = [(CABasicAnimation *)motion copy];
             shadowMotion.keyPath = @"position";
             shadowMotion.fromValue = [NSValue valueWithCGPoint:oldShadow];
