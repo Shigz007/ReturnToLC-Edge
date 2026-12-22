@@ -370,7 +370,8 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued;
 @property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
-@property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded;
+@property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded, sharingHasProfile;
+@property(nonatomic, copy) BOOL (^onSync)(BOOL usingGlobal);
 @property(nonatomic) BOOL doubleTapSettings;
 @property(nonatomic, copy) void (^onSettingsGestureChange)(BOOL doubleTap);
 @property(nonatomic, copy) BOOL (^onReset)(RTLCResetScope scope);
@@ -401,7 +402,7 @@ static NSString *RTLCTimingValue(NSInteger value) {
 @end
 
 typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
-    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
+    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCSyncSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
 };
 
 static const NSInteger RTLCResetButtonTagBase = 400;
@@ -502,11 +503,11 @@ static const NSInteger RTLCResetButtonTagBase = 400;
             @"目前 LiveContainer 環境不支援跨 App 全域設定。",
             @"この LiveContainer 環境では App 間のグローバル設定に対応していません。",
             @"현재 LiveContainer 환경에서는 앱 간 전역 설정을 지원하지 않습니다.");
-        NSString *base = RTLCText(@"开启后，将当前 App 的设置和位置作为全局设置。使用全局设置时，改动会同步至所有未排除的 App，不影响各 App 的独立设置。关闭后，各 App 使用各自的独立设置。",
-            @"When enabled, this app's settings and position become the global settings. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app uses its own individual settings.",
-            @"開啟後，將目前 App 的設定與位置作為全域設定。使用全域設定時，變動會同步至所有未排除的 App，不影響各 App 的獨立設定。關閉後，各 App 使用各自的獨立設定。",
-            @"オンにすると、この App の設定と位置がグローバル設定になります。グローバル設定への変更は除外されていないすべての App に適用され、各 App の個別設定には影響しません。オフにすると、各 App はそれぞれの個別設定を使用します。",
-            @"켜면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 각 앱의 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 저마다의 개별 설정을 사용합니다.");
+        NSString *base = RTLCText(@"首次开启时，若尚无全局设置，将当前 App 的设置和位置作为全局设置。使用全局设置时，改动会同步至所有未排除的 App，不影响各 App 的独立设置。关闭后，各 App 使用各自的独立设置；再次开启时，继续使用上次的全局设置。",
+            @"When first enabled, if no global settings have been saved, this app's settings and position become the global settings. Changes to global settings apply to all non-excluded apps without altering their individual settings. When disabled, each app uses its own individual settings. Re-enabling resumes the last global settings.",
+            @"首次開啟時，若尚無全域設定，將目前 App 的設定與位置作為全域設定。使用全域設定時，變動會同步至所有未排除的 App，不影響各 App 的獨立設定。關閉後，各 App 使用各自的獨立設定；再次開啟時，繼續使用上次的全域設定。",
+            @"初めてオンにするとき、グローバル設定がまだ保存されていなければ、この App の設定と位置がグローバル設定になります。グローバル設定への変更は除外されていないすべての App に適用され、各 App の個別設定には影響しません。オフにすると各 App は個別設定を使用し、再びオンにすると前回のグローバル設定を使用します。",
+            @"처음 켤 때 저장된 전역 설정이 없으면 이 앱의 설정과 위치가 전역 설정으로 적용됩니다. 전역 설정의 변경 사항은 제외되지 않은 모든 앱에 적용되며 각 앱의 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱은 개별 설정을 사용하고 다시 켜면 이전 전역 설정을 사용합니다.");
         if (!self.sharingEnabled) return base;
         NSString *exclusion = RTLCText(@"开启「排除此 App」后，当前 App 使用独立设置，不影响其他 App；取消排除后会重新使用全局设置。",
             @"Turning on \"Exclude This App\" lets this app use its own per-app settings without affecting other apps. Turning it off resumes using global settings.",
@@ -1070,12 +1071,58 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:RTLCEntrySection];
     [self configureTimingCell:[self.tableView cellForRowAtIndexPath:path] kind:self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold];
 }
+- (BOOL)usesGlobalSettings {
+    return self.sharingEnabled && !self.sharingExcluded;
+}
+- (NSString *)syncTitleForGlobal:(BOOL)usingGlobal {
+    return usingGlobal ? RTLCText(@"同步到此 App 独立设置",
+        @"Sync to This App's Individual Settings", @"同步至此 App 獨立設定", @"この App の個別設定に同期", @"이 앱의 개별 설정에 동기화")
+        : RTLCText(@"同步到全局设置",
+        @"Sync to Global Settings", @"同步至全域設定", @"グローバル設定に同期", @"전역 설정에 동기화");
+}
+- (void)confirmProfileSync {
+    if (!self.sharingAvailable || self.presentedViewController) return;
+    BOOL usingGlobal = [self usesGlobalSettings];
+    NSString *message = usingGlobal
+        ? RTLCText(@"用全局设置覆盖当前 App 的独立设置，不影响其他 App。",
+            @"Replace this app's individual settings with the global settings, without affecting other apps.",
+            @"用全域設定覆蓋目前 App 的獨立設定，不影響其他 App。",
+            @"グローバル設定でこの App の個別設定を上書きします。他の App には影響しません。",
+            @"전역 설정으로 현재 앱의 개별 설정을 덮어씁니다. 다른 앱에는 영향을 주지 않습니다.")
+        : RTLCText(@"用当前 App 的设置覆盖全局设置，不影响其他 App 的独立设置。",
+            @"Replace the global settings with this app's settings, without affecting other apps' individual settings.",
+            @"用目前 App 的設定覆蓋全域設定，不影響其他 App 的獨立設定。",
+            @"この App の設定でグローバル設定を上書きします。他の App の個別設定には影響しません。",
+            @"현재 앱의 설정으로 전역 설정을 덮어씁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self syncTitleForGlobal:usingGlobal]
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소")
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak RTLCSettingsController *weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"确认覆盖", @"Overwrite", @"確認覆蓋", @"上書き", @"덮어쓰기")
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        RTLCSettingsController *panel = weakSelf;
+        if (!panel) return;
+        if (panel.onSync && panel.onSync(usingGlobal)) return;
+        UIAlertController *failure = [UIAlertController alertControllerWithTitle:RTLCText(@"未能同步", @"Couldn't Sync", @"無法同步", @"同期できませんでした", @"동기화할 수 없음")
+            message:RTLCText(@"暂时无法同步设置，原有设置未改动。", @"Unable to sync settings right now. Existing settings were not changed.", @"暫時無法同步設定，原有設定未變動。", @"現在設定を同期できません。元の設定は変更されていません。", @"지금은 설정을 동기화할 수 없습니다. 기존 설정은 변경되지 않았습니다.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [failure addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
+        [panel presentViewController:failure animated:YES completion:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == RTLCSyncSection) return self.sharingAvailable ? path : nil;
     BOOL timing = (path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1);
     return timing ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
+    if (path.section == RTLCSyncSection) {
+        [self confirmProfileSync];
+        return;
+    }
     UITableViewCell *cell = [tableView cellForRowAtIndexPath:path];
     UIStackView *accessory = [cell.accessoryView isKindOfClass:UIStackView.class] ? (UIStackView *)cell.accessoryView : nil;
     [self openTimingPicker:(UIButton *)accessory.arrangedSubviews.firstObject];
@@ -1160,6 +1207,15 @@ static const NSInteger RTLCResetButtonTagBase = 400;
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    if (path.section == RTLCSyncSection) {
+        content.text = [self syncTitleForGlobal:[self usesGlobalSettings]];
+        content.textProperties.color = self.sharingAvailable ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
+        content.textProperties.numberOfLines = 0;
+        cell.contentConfiguration = content;
+        cell.selectionStyle = self.sharingAvailable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+        cell.accessibilityTraits |= self.sharingAvailable ? UIAccessibilityTraitButton : (UIAccessibilityTraitButton | UIAccessibilityTraitNotEnabled);
+        return cell;
+    }
     if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
         RTLCTimingKind kind = path.section == RTLCBehaviorSection ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle) : (self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
         [self configureTimingCell:cell kind:kind];
@@ -1367,6 +1423,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
         [self syncVisibleSettingSwitch:self.captureRequested section:RTLCCaptureSection row:0];
         [self syncVisibleSettingSwitch:self.sharingEnabled section:RTLCGlobalSection row:0];
         if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:RTLCGlobalSection row:1];
+        [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:RTLCSyncSection]] withRowAnimation:UITableViewRowAnimationNone];
         [self.tableView layoutIfNeeded];
     }];
 }
@@ -1389,7 +1446,7 @@ static const NSInteger RTLCResetButtonTagBase = 400;
 
 - (void)restoreDefaults:(UIButton *)sender {
     RTLCResetScope scope = (RTLCResetScope)(sender.tag - RTLCResetButtonTagBase);
-    if (scope != RTLCResetAll || !self.sharingEnabled) {
+    if (scope != RTLCResetAll || (!self.sharingEnabled && !self.sharingHasProfile)) {
         [self performRestoreDefaults:scope];
         return;
     }
@@ -1545,6 +1602,7 @@ static char RTLCGeometryContext;
     panel.sharingAvailable = self.sharedProfileURL != nil && self.sharedAppID.length > 0;
     panel.sharingEnabled = RTLCSharedEnabled(state);
     panel.sharingExcluded = RTLCSharedExcluded(state, self.sharedAppID);
+    panel.sharingHasProfile = RTLCSharedHasProfile(state);
     panel.idleRetraction = self.idleRetraction;
     panel.idleDelay = self.idleDelay;
     panel.dragHold = self.dragHold;
@@ -2317,6 +2375,23 @@ static char RTLCGeometryContext;
         [overlay applyProfileToPanel:settings state:[overlay refreshEffectiveProfile]];
         [settings refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:NO];
         return YES;
+    };
+    panel.onSync = ^BOOL(BOOL usingGlobal) {
+        RTLCEdgeOverlay *overlay = weakOverlay;
+        RTLCSettingsController *settings = weakPanel;
+        if (!overlay || !settings || !settings.sharingAvailable) return NO;
+        BOOL saved;
+        if (usingGlobal) {
+            NSDictionary *shared = RTLCSharedRead(overlay.sharedProfileURL);
+            saved = RTLCCopySharedToLocal(shared, overlay.sharedAppID, NSUserDefaults.standardUserDefaults, RTLCProfileKeys());
+        } else {
+            NSDictionary *local = RTLCLocalProfile();
+            saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+                return RTLCSharedReplaceFromLocal(shared, overlay.sharedAppID, local);
+            });
+        }
+        if (saved) settings.sharingHasProfile = YES;
+        return saved;
     };
     panel.onReset = ^BOOL(RTLCResetScope scope) {
         RTLCEdgeOverlay *overlay = weakOverlay;

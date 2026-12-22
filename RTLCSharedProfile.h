@@ -12,6 +12,10 @@ static NSDictionary *RTLCSharedDictionary(id value) {
     return [value isKindOfClass:NSDictionary.class] ? value : @{};
 }
 
+static BOOL RTLCSharedHasProfile(NSDictionary *state) {
+    return [state[RTLCSharedProfileKey] isKindOfClass:NSDictionary.class];
+}
+
 static BOOL RTLCSharedEnabled(NSDictionary *state) {
     id value = state[RTLCSharedEnabledKey];
     return [value isKindOfClass:NSNumber.class] && [value boolValue];
@@ -48,7 +52,7 @@ static BOOL RTLCSharedWrite(NSURL *url, BOOL (^edit)(NSMutableDictionary *state)
 }
 
 static BOOL RTLCSharedSetEnabled(NSMutableDictionary *state, BOOL enabled, NSDictionary *seed) {
-    if (enabled && !RTLCSharedEnabled(state)) state[RTLCSharedProfileKey] = [seed copy];
+    if (enabled && !RTLCSharedHasProfile(state)) state[RTLCSharedProfileKey] = [seed copy];
     [state removeObjectForKey:@"lastEditor"]; // remove obsolete metadata on the next write
     state[RTLCSharedEnabledKey] = @(enabled);
     return YES;
@@ -101,5 +105,24 @@ static BOOL RTLCResetEffectiveKeys(NSURL *url, NSString *appID, BOOL usingShared
     });
     if (!local) return NO;
     for (NSString *key in keys) [local removeObjectForKey:key];
+    return YES;
+}
+
+// Explicit copy inverts the ordinary write direction without changing enabled/excluded state.
+static BOOL RTLCSharedReplaceFromLocal(NSMutableDictionary *state, NSString *appID, NSDictionary *localProfile) {
+    if (!appID.length || RTLCSharedApplies(state, appID)) return NO;
+    state[RTLCSharedProfileKey] = [localProfile copy];
+    [state removeObjectForKey:@"lastEditor"];
+    return YES;
+}
+
+static BOOL RTLCCopySharedToLocal(NSDictionary *state, NSString *appID, NSUserDefaults *local, NSArray<NSString *> *keys) {
+    if (!local || !RTLCSharedApplies(state, appID) || !RTLCSharedHasProfile(state)) return NO;
+    NSDictionary *profile = RTLCSharedDictionary(state[RTLCSharedProfileKey]);
+    for (NSString *key in keys) {
+        id value = profile[key];
+        if ([value isKindOfClass:NSNumber.class]) [local setObject:value forKey:key];
+        else [local removeObjectForKey:key];
+    }
     return YES;
 }

@@ -79,16 +79,46 @@ int main(void) {
         check([[localA persistentDomainForName:suiteA] isEqual:appA] &&
               [[localB persistentDomainForName:suiteB] isEqual:@{@"position": @0.7}], "local positions stay separate after disable");
         NSDictionary *seedB = [localB persistentDomainForName:suiteB];
+        NSDictionary *savedGlobal = shared[RTLCSharedProfileKey];
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
             return RTLCSharedSetEnabled(state, YES, seedB);
         }), "enable again");
         shared = RTLCSharedRead(url);
-        check([shared[RTLCSharedProfileKey] isEqual:seedB] && RTLCSharedExcluded(shared, @"B"), "reseed on enable; preserve exclusions");
+        check([shared[RTLCSharedProfileKey] isEqual:savedGlobal] && RTLCSharedExcluded(shared, @"B"), "resume previous global; preserve exclusions");
+        check(!RTLCCopySharedToLocal(shared, @"B", localB, @[@"size", @"position"]), "excluded app cannot copy global to local");
+        check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+            return RTLCSharedReplaceFromLocal(state, @"B", seedB);
+        }), "excluded B explicitly copies local to global");
+        shared = RTLCSharedRead(url);
+        check(RTLCSharedEnabled(shared) && RTLCSharedExcluded(shared, @"B") &&
+            [shared[RTLCSharedProfileKey] isEqual:seedB], "copy preserves switch and exclusion");
+        check([[localA persistentDomainForName:suiteA] isEqual:appA], "copy to global preserves A local");
         check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
             return RTLCSharedSetExcluded(state, @"B", NO);
         }), "rejoin from exclusion");
-        check(RTLCSharedApplies(RTLCSharedRead(url), @"B"), "B follows shared again");
+        shared = RTLCSharedRead(url);
+        check(RTLCSharedApplies(shared, @"B"), "B follows shared again");
         check([[localB persistentDomainForName:suiteB] isEqual:seedB], "rejoin preserves B local");
+        check(!RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+            return RTLCSharedReplaceFromLocal(state, @"A", appA);
+        }), "included A cannot copy local to global");
+        check(RTLCCopySharedToLocal(shared, @"A", localA, @[@"size", @"position"]), "included A explicitly copies global to local");
+        check([[localA persistentDomainForName:suiteA] isEqual:seedB], "overwrite removes obsolete local keys");
+        check([[localB persistentDomainForName:suiteB] isEqual:seedB] &&
+            [RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:seedB], "copy to A does not affect B or global");
+        check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+            return RTLCSharedSetEnabled(state, NO, @{});
+        }), "disable again");
+        check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+            return RTLCSharedReplaceFromLocal(state, @"A", @{});
+        }), "sync local default profile while disabled");
+        shared = RTLCSharedRead(url);
+        check(!RTLCSharedEnabled(shared) && RTLCSharedHasProfile(shared) &&
+            [shared[RTLCSharedProfileKey] isEqual:@{}], "manual sync does not enable global and preserves empty profile");
+        check(RTLCSharedWrite(url, ^BOOL(NSMutableDictionary *state) {
+            return RTLCSharedSetEnabled(state, YES, appA);
+        }), "resume manually synced empty profile");
+        check([RTLCSharedRead(url)[RTLCSharedProfileKey] isEqual:@{}], "empty profile is not treated as unsaved");
 
         [localA removePersistentDomainForName:suiteA];
         [localB removePersistentDomainForName:suiteB];
