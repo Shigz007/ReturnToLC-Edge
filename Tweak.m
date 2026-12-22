@@ -1763,7 +1763,7 @@ static char RTLCGeometryContext;
 @property(nonatomic, strong) CALayer *shadowLayer, *shadowClipLayer;
 @property(nonatomic, strong) UIVisualEffectView *glass;
 @property(nonatomic) BOOL usesNativeGlass;
-@property(nonatomic, strong) UIView *edgeHighlight;
+@property(nonatomic, strong) CAShapeLayer *edgeHighlight;
 @property(nonatomic) BOOL leading;
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) int blockedDockSide;
@@ -1888,7 +1888,26 @@ static char RTLCGeometryContext;
 - (void)updateLegacyOutlineColor {
     if (self.usesNativeGlass || !self.edgeHighlight) return;
     UIColor *stroke = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
-    self.edgeHighlight.layer.borderColor = stroke.CGColor;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.edgeHighlight.strokeColor = stroke.CGColor;
+    [CATransaction commit];
+}
+
+// Keep the stroke just inside the blur's clipping edge. The single
+// outline inherits the carrier's opacity and transform; it never animates
+// independently or competes with the rounded material's antialiasing.
+- (void)updateLegacyOutlineGeometry {
+    if (self.usesNativeGlass || !self.edgeHighlight) return;
+    CGRect bounds = self.glass.bounds;
+    CGRect inset = CGRectInset(bounds, 0.5, 0.5);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.edgeHighlight.frame = bounds;
+    self.edgeHighlight.contentsScale = MAX(1, self.traitCollection.displayScale);
+    self.edgeHighlight.path = [UIBezierPath bezierPathWithRoundedRect:inset
+                                                       cornerRadius:CGRectGetWidth(inset) / 2].CGPath;
+    [CATransaction commit];
 }
 
 // Keep the resolved CALayer color current on both older and newer iOS.
@@ -1971,11 +1990,11 @@ static char RTLCGeometryContext;
     // Liquid Glass supplies its own contour. Use the adaptive separator only
     // when using the traditional material, including compatibility hosts.
     if (!_usesNativeGlass) {
-        _edgeHighlight = [[UIView alloc] initWithFrame:_glass.bounds];
-        _edgeHighlight.userInteractionEnabled = NO;
-        _edgeHighlight.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
-        _edgeHighlight.layer.borderWidth = 0.5;
-        [_glass.contentView addSubview:_edgeHighlight];
+        _edgeHighlight = [CAShapeLayer layer];
+        _edgeHighlight.fillColor = UIColor.clearColor.CGColor;
+        _edgeHighlight.lineWidth = 0.5;
+        [_glass.contentView.layer addSublayer:_edgeHighlight];
+        [self updateLegacyOutlineGeometry];
         [self updateLegacyOutlineColor];
     }
 
@@ -2083,9 +2102,7 @@ static char RTLCGeometryContext;
     self.touch.enabled = !self.suspended;
     [self.carrier.layer removeAllAnimations];
     [self.shadowLayer removeAllAnimations];
-    [self.edgeHighlight.layer removeAllAnimations];
     self.carrier.transform = CGAffineTransformIdentity;
-    self.edgeHighlight.alpha = 1;
     [self moveCarrierToCenter:[self parkedCenter]];
 }
 - (void)suspend {
@@ -2154,6 +2171,7 @@ static char RTLCGeometryContext;
         return;
     }
     [self updateLegacyOutlineColor];
+    [self updateLegacyOutlineGeometry];
     self.shadowLayer.rasterizationScale = MAX(1, self.window.windowScene.screen.scale);
     // effectiveGeometry is KVO-observable since iOS 16; device notifications
     // and the delayed re-check in checkRotation remain as a fallback.
@@ -2207,9 +2225,10 @@ static char RTLCGeometryContext;
         } else {
             self.glass.frame = bounds;
         }
-        self.edgeHighlight.frame = bounds;
-        self.edgeHighlight.layer.cornerRadius = width / 2;
-        if (!self.usesNativeGlass) self.glass.layer.cornerRadius = width / 2;
+        if (!self.usesNativeGlass) {
+            self.glass.layer.cornerRadius = width / 2;
+            [self updateLegacyOutlineGeometry];
+        }
     }];
     if (self.captureCanvas) self.captureAttempted = NO;
     [self setNeedsLayout];
@@ -2431,7 +2450,6 @@ static char RTLCGeometryContext;
         if (!self.tracking && !CGAffineTransformIsIdentity(self.carrier.transform))
             self.carrier.transform = CGAffineTransformIdentity;
         if (fabs(self.carrier.alpha - opacity) > 0.0001) self.carrier.alpha = opacity;
-        if (self.edgeHighlight && self.edgeHighlight.alpha != 1) self.edgeHighlight.alpha = 1;
     };
     if (self.settingsPanel || UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
     else [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
@@ -2444,13 +2462,9 @@ static char RTLCGeometryContext;
     if ([self settingsAppearanceTracking] || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
         || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
     BOOL leading = [self visibleDockLeading];
-    CGFloat inset = leading ? self.safeAreaInsets.left : self.safeAreaInsets.right;
-    BOOL island = RTLCIslandShift(inset, [self landscapeCameraSide], leading) > 0;
     void (^apply)(void) = ^{
         self.carrier.alpha = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent) / 100.0;
         if (!self.idleRetraction) return;
-        // Retain a subtle but legible outline when the old material retracts.
-        self.edgeHighlight.alpha = island ? 0.35 : 0.65;
         // Transform only the visual layer. The center and hit rectangle stay put.
         CGRect face = CGRectMake(self.carrier.center.x - CGRectGetWidth(self.carrier.bounds) / 2, 0,
                                  CGRectGetWidth(self.carrier.bounds), 0);
