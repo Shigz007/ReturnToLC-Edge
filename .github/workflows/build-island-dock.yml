@@ -1,8 +1,8 @@
-name: Build optimized SDK 27 preview
+name: Build A v2 optimized SDK 27 preview
 on:
   workflow_dispatch:
   push:
-    branches: [test/ai-optimized-sdk27]
+    branches: [test/ai-optimized-a-v2-sdk27]
 permissions:
   contents: read
 jobs:
@@ -28,13 +28,13 @@ jobs:
         run: |
           RTLC_STRIP_LOCAL=1 bash build.sh
           cd out
-          mv ReturnToLC.dylib ReturnToLC-A-SDK27-Test.dylib
-          shasum -a 256 ReturnToLC-A-SDK27-Test.dylib > SHA256SUMS.txt
+          mv ReturnToLC.dylib ReturnToLC-A-v2-SDK27-Test.dylib
+          shasum -a 256 ReturnToLC-A-v2-SDK27-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-A-SDK27-Test
+          name: ReturnToLC-A-v2-SDK27-Test
           path: |
-            out/ReturnToLC-A-SDK27-Test.dylib
+            out/ReturnToLC-A-v2-SDK27-Test.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error
