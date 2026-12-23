@@ -1,40 +1,40 @@
-name: Build capture visibility preview
+name: Build optimized SDK 27 preview
 on:
   workflow_dispatch:
   push:
-    branches: [test/capture-visibility]
+    branches: [test/ai-optimized-sdk27]
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      - name: Select an iOS 26 or newer SDK
+      - name: Select iOS 27 SDK
         shell: bash
         run: |
           for app in /Applications/Xcode.app /Applications/Xcode_*.app; do
             dev="$app/Contents/Developer"
-            if version=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) && (( ${version%%.*} >= 26 )); then
+            if version=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) && (( ${version%%.*} == 27 )); then
               echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
               echo "Selected $app with iOS SDK $version"
               exit 0
             fi
           done
-          echo "No installed Xcode provides iOS SDK 26 or newer." >&2
+          echo "No installed Xcode provides iOS SDK 27." >&2
           exit 1
-      - name: Build and verify the compact arm64 preview
+      - name: Test and build optimized arm64 preview
         shell: bash
         run: |
           RTLC_STRIP_LOCAL=1 bash build.sh
           cd out
-          mv ReturnToLC.dylib ReturnToLC-SharedProfile-Test.dylib
-          shasum -a 256 ReturnToLC-SharedProfile-Test.dylib > SHA256SUMS.txt
+          mv ReturnToLC.dylib ReturnToLC-A-SDK27-Test.dylib
+          shasum -a 256 ReturnToLC-A-SDK27-Test.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ReturnToLC-SharedProfile-Test
+          name: ReturnToLC-A-SDK27-Test
           path: |
-            out/ReturnToLC-SharedProfile-Test.dylib
+            out/ReturnToLC-A-SDK27-Test.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error

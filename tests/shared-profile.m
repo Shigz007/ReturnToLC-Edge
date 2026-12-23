@@ -1,5 +1,6 @@
 #import "../RTLCSharedProfile.h"
 #import "../RTLCLanguage.h"
+#import "../RTLCStrings.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -22,6 +23,23 @@ int main(void) {
         check(RTLCResolveLanguage(@[@"fr-FR", @"zh-Hans"], systemChinese) == RTLCLanguageEnglish, "unsupported host choice falls back to English");
         check(RTLCResolveLanguage(nil, systemChinese) == RTLCLanguageSimplifiedChinese, "missing host preference follows process");
         check(RTLCResolveLanguage(@[], @[@"de-DE"]) == RTLCLanguageEnglish, "unsupported process choice falls back to English");
+
+        for (NSInteger lang = RTLCLanguageEnglish; lang <= RTLCLanguageKorean; ++lang) {
+            for (NSUInteger i = 0; i < RTLC_S_COUNT; ++i) {
+                NSString *value = RTLCStringForLanguage(i, (RTLCLanguage)lang);
+                check(value != nil, "localized string decoded");
+                if (i != RTLC_S_WORD_SPACE) check(value.length > 0, "localized string non-empty");
+            }
+        }
+        check([RTLCStringForLanguage(RTLC_S_DOUBLE_TAP, RTLCLanguageEnglish) isEqualToString:@"Double-Tap"], "en first string");
+        check([RTLCStringForLanguage(RTLC_S_DOUBLE_TAP, RTLCLanguageSimplifiedChinese) isEqualToString:@"双击"], "zh-Hans first string");
+        check([RTLCStringForLanguage(RTLC_S_DOUBLE_TAP, RTLCLanguageTraditionalChinese) isEqualToString:@"點兩下"], "zh-Hant first string");
+        check([RTLCStringForLanguage(RTLC_S_DOUBLE_TAP, RTLCLanguageJapanese) isEqualToString:@"ダブルタップ"], "ja first string");
+        check([RTLCStringForLanguage(RTLC_S_DOUBLE_TAP, RTLCLanguageKorean) isEqualToString:@"두 번 탭"], "ko first string");
+        check([RTLCStringForLanguage(RTLC_S_WORD_SPACE, RTLCLanguageEnglish) isEqualToString:@" "], "en word space");
+        check([RTLCStringForLanguage(RTLC_S_WORD_SPACE, RTLCLanguageSimplifiedChinese) isEqualToString:@""], "zh word space empty");
+        check([RTLCStringForLanguage(RTLC_S_RETURN_FAIL_MSG, RTLCLanguageEnglish) isEqualToString:@"This app couldn't open the LiveContainer return link."], "en last string");
+        check([RTLCStringForLanguage(RTLC_S_RETURN_FAIL_MSG, RTLCLanguageKorean) isEqualToString:@"이 앱에서 LiveContainer 돌아가기 링크를 열 수 없습니다."], "ko last string");
 
         NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                               URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];

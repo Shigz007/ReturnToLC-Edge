@@ -4,12 +4,14 @@
 #import <objc/runtime.h>
 #import <math.h>
 #import <dlfcn.h>
+#import <stdlib.h>
 #import "RTLCGesture.h"
 #import "RTLCCapture.h"
 #import "RTLCAppearancePreview.h"
 #import "RTLCSharedProfile.h"
-#import "RTLCLanguage.h"
-#include <stdlib.h>
+#import "RTLCStrings.h"
+
+#define RTLC_DIRECT __attribute__((objc_direct))
 
 // LiveContainer exposes its guest state through these NSUserDefaults methods.
 // Check availability at runtime to avoid a hard dependency on its internals.
@@ -43,31 +45,44 @@ static BOOL RTLCUsesModernDesign(void) {
 }
 
 // Only a new OS running in the old compatibility design can mix old rows
-// with a new system menu. Actual iOS 15–18 has its own traditional menus.
+// with a new system menu. Actual iOS 15-18 has its own traditional menus.
 static BOOL RTLCNeedsLegacyChoiceList(void) {
     if (@available(iOS 26.0, *)) return !RTLCUsesModernDesign();
     return NO;
 }
 
-static NSString *const RTLCSideKey = @"ReturnToLC.edge.left";
-static NSString *const RTLCLegacyHeightKey = @"ReturnToLC.edge.fraction";
-static NSString *const RTLCHeightKey = @"ReturnToLC.edge.dockFraction";
-static NSString *const RTLCIdleKey = @"ReturnToLC.edge.idleRetraction";
-static NSString *const RTLCDragHoldKey = @"ReturnToLC.edge.dragHoldCentiseconds";
-static NSString *const RTLCIdleDepthKey = @"ReturnToLC.edge.idleDepth";
-static NSString *const RTLCIdleDelayKey = @"ReturnToLC.edge.idleDelayCentiseconds";
-static NSString *const RTLCSettingsHoldKey = @"ReturnToLC.edge.settingsHoldCentiseconds";
-static NSString *const RTLCSettingsDoubleKey = @"ReturnToLC.edge.settingsDoubleCentiseconds";
-static NSString *const RTLCIslandKey = @"ReturnToLC.edge.islandAvoidance";
-static NSString *const RTLCCaptureKey = @"ReturnToLC.edge.experimentalCaptureHiding";
-static NSString *const RTLCReturnURL = @"livecontainer://livecontainer-launch?bundle-name=ui";
+// Keys are ordered contiguously by reset scope so RTLCKeysForReset is a range slice.
+enum {
+    RTLCKeySide = 0, RTLCKeyHeight, RTLCKeyLegacyHeight,
+    RTLCKeySize, RTLCKeyOpacity, RTLCKeySizePercent, RTLCKeyActivePercent, RTLCKeyIdlePercent,
+    RTLCKeyIdle, RTLCKeyIdleDelay, RTLCKeyIsland, RTLCKeySettingsGesture,
+    RTLCKeySettingsHold, RTLCKeySettingsDouble, RTLCKeyDragHold, RTLCKeyIdleDepth,
+    RTLCKeyCapture,
+    RTLCKeyCount
+};
 
-static NSString *const RTLCSettingsGestureKey = @"ReturnToLC.edge.doubleTapSettings";
-static NSString *const RTLCSizeKey = @"ReturnToLC.edge.sizeIndex";
-static NSString *const RTLCOpacityKey = @"ReturnToLC.edge.opacityIndex";
-static NSString *const RTLCSizePercentKey = @"ReturnToLC.edge.sizePercent";
-static NSString *const RTLCActivePercentKey = @"ReturnToLC.edge.activeOpacityPercent";
-static NSString *const RTLCIdlePercentKey = @"ReturnToLC.edge.idleOpacityPercent";
+static const char RTLCKeySuffixes[] =
+    "left\0dockFraction\0fraction\0"
+    "sizeIndex\0opacityIndex\0sizePercent\0activeOpacityPercent\0idleOpacityPercent\0"
+    "idleRetraction\0idleDelayCentiseconds\0islandAvoidance\0doubleTapSettings\0"
+    "settingsHoldCentiseconds\0settingsDoubleCentiseconds\0dragHoldCentiseconds\0idleDepth\0"
+    "experimentalCaptureHiding\0";
+
+static NSArray<NSString *> *RTLCProfileKeys(void) {
+    static NSArray<NSString *> *keys;
+    if (!keys) {
+        NSMutableArray<NSString *> *list = [NSMutableArray arrayWithCapacity:RTLCKeyCount];
+        for (const char *p = RTLCKeySuffixes; *p; ) {
+            [list addObject:[@"ReturnToLC.edge." stringByAppendingString:@(p)]];
+            while (*p++) {}
+        }
+        keys = [list copy];
+    }
+    return keys;
+}
+
+static NSString *RTLCKey(NSUInteger idx) { return RTLCProfileKeys()[idx]; }
+
 static NSString *RTLCSharedAppIdentifier(void) {
     if ([NSUserDefaults respondsToSelector:@selector(lcGuestAppId)]) {
         NSString *value = [NSUserDefaults lcGuestAppId];
@@ -80,16 +95,10 @@ static NSURL *RTLCSharedProfileURL(void) {
     // LiveContainer keeps the real host home here when switching HOME to the guest.
     const char *home = getenv("LC_HOME_PATH");
     if (!home || home[0] != '/') return nil;
-    NSString *path = [NSString stringWithUTF8String:home];
+    NSString *path = @(home);
     if (!path.length) return nil;
     NSURL *library = [[NSURL fileURLWithPath:path isDirectory:YES] URLByAppendingPathComponent:@"Library" isDirectory:YES];
     return [library URLByAppendingPathComponent:@"ReturnToLCEdge-Shared-v1.plist" isDirectory:NO];
-}
-
-static NSArray<NSString *> *RTLCProfileKeys(void) {
-    return @[RTLCSideKey, RTLCLegacyHeightKey, RTLCHeightKey, RTLCIdleKey,
-        RTLCIslandKey, RTLCCaptureKey, RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey,
-        RTLCActivePercentKey, RTLCIdlePercentKey, RTLCSettingsGestureKey, RTLCIdleDelayKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey, RTLCDragHoldKey, RTLCIdleDepthKey];
 }
 
 static NSDictionary *RTLCLocalProfile(void) {
@@ -102,12 +111,13 @@ static NSDictionary *RTLCLocalProfile(void) {
     return profile;
 }
 
-static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSString *key) {
-    id value = profile[key];
+static NSNumber *RTLCProfileNumber(NSDictionary *profile, NSUInteger keyIdx) {
+    id value = profile[RTLCKey(keyIdx)];
     return [value isKindOfClass:NSNumber.class] ? value : nil;
 }
 
 static const CGFloat edgeGap = 3;
+
 static id RTLCHostLanguagePreference(void) {
     NSUserDefaults *host = [NSUserDefaults respondsToSelector:@selector(lcUserDefaults)]
         ? [NSUserDefaults lcUserDefaults] : nil;
@@ -115,31 +125,18 @@ static id RTLCHostLanguagePreference(void) {
         ? [host objectForKey:@"AppleLanguages"] : nil;
 }
 
-static NSString *RTLCText(NSString *zh, NSString *en, NSString *traditional, NSString *ja, NSString *ko) {
-    switch (RTLCResolveLanguage(RTLCHostLanguagePreference(), NSLocale.preferredLanguages)) {
-        case RTLCLanguageSimplifiedChinese: return zh;
-        case RTLCLanguageTraditionalChinese: return traditional;
-        case RTLCLanguageJapanese: return ja;
-        case RTLCLanguageKorean: return ko;
-        case RTLCLanguageEnglish: return en;
-    }
-    return en;
+static NSString *RTLCText(NSUInteger index) {
+    return RTLCStringForLanguage(index, RTLCResolveLanguage(RTLCHostLanguagePreference(), NSLocale.preferredLanguages));
 }
 
 static const CGFloat RTLCFooterTopInset = 10, RTLCFooterBottomInset = 8;
+
 static NSString *RTLCSettingsGestureTitle(BOOL doubleTap) {
-    return doubleTap ? RTLCText(@"双击",
-            @"Double-Tap",
-            @"點兩下",
-            @"ダブルタップ",
-            @"두 번 탭") : RTLCText(@"长按松手",
-            @"Hold & Release",
-            @"長按放開",
-            @"長押しして離す",
-            @"길게 누른 뒤 떼기");
+    return RTLCText(doubleTap ? RTLC_S_DOUBLE_TAP : RTLC_S_HOLD_RELEASE);
 }
-static NSDirectionalEdgeInsets RTLCPillInsets(void) { return NSDirectionalEdgeInsetsMake(6, 12, 6, 12); }
+
 static NSString *RTLCPercent(int value) { return [NSString stringWithFormat:@"%d%%", value]; }
+
 // Use the same native 0...1 range for all three appearance sliders.
 // Persisted/display values remain whole percentages.
 static float RTLCAppearanceSliderFraction(NSInteger row, double percent) {
@@ -147,14 +144,17 @@ static float RTLCAppearanceSliderFraction(NSInteger row, double percent) {
     return (float)((fmin(RTLCFineSizeMax, fmax(RTLCFineSizeMin, percent)) - RTLCFineSizeMin)
                    / (RTLCFineSizeMax - RTLCFineSizeMin));
 }
+
 static double RTLCAppearanceSliderPercent(NSInteger row, double fraction) {
     if (row != 0) return RTLCIdlePercentFromFraction(fraction);
     return RTLCFineSizeMin + (RTLCFineSizeMax - RTLCFineSizeMin) * fmin(1.0, fmax(0.0, fraction));
 }
+
 static NSAttributedString *RTLCPercentTitle(NSString *value) {
     UIFont *font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
-    return [[NSAttributedString alloc] initWithString:value attributes:@{NSFontAttributeName:font}];
+    return [[NSAttributedString alloc] initWithString:value attributes:@{NSFontAttributeName: font}];
 }
+
 static const UIViewAnimationOptions animationOptions =
     UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
 
@@ -162,54 +162,91 @@ static CGFloat bounded(CGFloat value, CGFloat low, CGFloat high) {
     return MIN(MAX(value, low), MAX(low, high));
 }
 
-// Observe the same touch as the glass. Use coordinates of the stationary overlay,
-// so moving the key underneath the finger never changes the measured distance.
-@interface RTLCEdgeTouch : UIGestureRecognizer
-@property(nonatomic, weak) UIView *coordinateView;
-@property(nonatomic) RTLCGesture input;
-- (BOOL)unlock;
-- (BOOL)armSettingsInside:(BOOL)inside;
-- (void)disqualifySettings;
-@end
+static BOOL RTLCBeginNoAnim(void) {
+    BOOL was = UIView.areAnimationsEnabled;
+    [UIView setAnimationsEnabled:NO];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    return was;
+}
 
-@implementation RTLCEdgeTouch
-- (BOOL)unlock {
-    return RTLCUnlock(&_input, _input.start + _input.holdDuration);
+static void RTLCEndNoAnim(BOOL was) {
+    [CATransaction commit];
+    [UIView setAnimationsEnabled:was];
 }
-- (BOOL)armSettingsInside:(BOOL)inside {
-    // This is called only from the second deadline on the main run loop.
-    return RTLCArmSettings(&_input, _input.start + _input.settingsDuration, inside);
+
+static void RTLCPin(UIView *view, UILayoutGuide *guide, UIView *vBox, CGFloat hPad, BOOL bottomLess) {
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    NSLayoutYAxisAnchor *top = vBox ? vBox.topAnchor : guide.topAnchor;
+    NSLayoutYAxisAnchor *bottom = vBox ? vBox.bottomAnchor : guide.bottomAnchor;
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:hPad],
+        [view.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-hPad],
+        [view.topAnchor constraintEqualToAnchor:top],
+        bottomLess ? [view.bottomAnchor constraintLessThanOrEqualToAnchor:bottom]
+                   : [view.bottomAnchor constraintEqualToAnchor:bottom]
+    ]];
 }
-- (void)disqualifySettings { _input.settingsMoved = true; }
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (self.state != UIGestureRecognizerStatePossible || touches.count != 1) {
-        self.state = self.state == UIGestureRecognizerStatePossible
-            ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateCancelled;
-        return;
+
+static void RTLCSetHPriority(UIView *view, UILayoutPriority p) {
+    [view setContentHuggingPriority:p forAxis:UILayoutConstraintAxisHorizontal];
+    [view setContentCompressionResistancePriority:p forAxis:UILayoutConstraintAxisHorizontal];
+}
+
+static UIButtonConfiguration *RTLCPillConfig(UIColor *fg, NSAttributedString *title) {
+    UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.baseForegroundColor = fg;
+    config.baseBackgroundColor = UIColor.tertiaryLabelColor;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
+    config.attributedTitle = title;
+    return config;
+}
+
+static UIAlertController *RTLCShowOKAlert(UIViewController *presenter, NSUInteger titleID, NSUInteger messageID) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(titleID)
+        message:RTLCText(messageID) preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(RTLC_S_OK) style:UIAlertActionStyleDefault handler:nil]];
+    [presenter presentViewController:alert animated:YES completion:nil];
+    return alert;
+}
+
+static UIViewController *RTLCTopController(UIWindow *window) {
+    UIViewController *vc = window.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+static void RTLCAddObservers(id observer, SEL selector, const __unsafe_unretained NSNotificationName *names, size_t count) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    for (size_t i = 0; i < count; ++i) [nc addObserver:observer selector:selector name:names[i] object:nil];
+}
+
+static void RTLCPresentPopover(UIViewController *host,
+                               UIViewController<UIPopoverPresentationControllerDelegate> *vc,
+                               UIView *source, CGSize size, BOOL allowSourceItem) {
+    vc.preferredContentSize = size;
+    vc.modalPresentationStyle = UIModalPresentationPopover;
+    UIPopoverPresentationController *pop = vc.popoverPresentationController;
+    pop.delegate = vc;
+    BOOL usedItem = NO;
+    if (allowSourceItem) {
+        if (@available(iOS 26.0, *)) {
+            if (RTLCUsesModernDesign()) {
+                // Anchor to the actual button item so UIKit can run its native
+                // source-to-popover transition rather than a rect-anchored fade.
+                pop.sourceItem = source;
+                usedItem = YES;
+            }
+        }
     }
-    UITouch *touch = touches.anyObject;
-    CGPoint p = [touch preciseLocationInView:self.coordinateView];
-    _input = RTLCBegin(p.x, p.y, touch.timestamp);
-    self.state = UIGestureRecognizerStateBegan;
+    if (!usedItem) {
+        pop.sourceView = source;
+        pop.sourceRect = source.bounds;
+    }
+    pop.permittedArrowDirections = (UIPopoverArrowDirection)0;
+    [host presentViewController:vc animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
-- (void)recordPoint:(UITouch *)touch {
-    CGPoint p = [touch preciseLocationInView:self.coordinateView];
-    RTLCSample(&_input, p.x, p.y, touch.timestamp);
-}
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self recordPoint:touches.anyObject];
-    self.state = UIGestureRecognizerStateChanged;
-}
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self recordPoint:touches.anyObject];
-    self.state = UIGestureRecognizerStateEnded;
-}
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    self.state = UIGestureRecognizerStateCancelled;
-}
-- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
-
-@end
 
 static BOOL isActiveWindow(UIWindow *window) {
     if (!window || window.hidden || window.alpha <= 0.01 || !window.userInteractionEnabled) return NO;
@@ -221,81 +258,23 @@ typedef NS_ENUM(NSInteger, RTLCCaptureStatus) {
     RTLCCaptureOff, RTLCCaptureUnavailable, RTLCCaptureLayerReady
 };
 
-// This field is only a local drawing host, never an input or a separate window.
-@interface RTLCCaptureField : UITextField
-@end
-
-@implementation RTLCCaptureField
-- (BOOL)canBecomeFirstResponder { return NO; }
-@end
-
-// A reset takes priority over any finger already on a settings slider.
-@interface RTLCSettingsSlider : UISlider
-@property(nonatomic) BOOL ignoresTrackingUntilNewTouch;
-@property(nonatomic) RTLCSliderTickFeedback tickFeedback;
-@end
-
-@implementation RTLCSettingsSlider
-- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
-    self.ignoresTrackingUntilNewTouch = NO;
-    return [super beginTrackingWithTouch:touch withEvent:event];
-}
-- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
-    return self.ignoresTrackingUntilNewTouch ? NO : [super continueTrackingWithTouch:touch withEvent:event];
-}
-- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
-    if (!self.ignoresTrackingUntilNewTouch) [super endTrackingWithTouch:touch withEvent:event];
-}
-- (void)accessibilityIncrement {
-    self.ignoresTrackingUntilNewTouch = NO;
-    [super accessibilityIncrement];
-}
-- (void)accessibilityDecrement {
-    self.ignoresTrackingUntilNewTouch = NO;
-    [super accessibilityDecrement];
-}
-@end
-
 typedef NS_ENUM(NSInteger, RTLCResetScope) {
     RTLCResetPosition, RTLCResetAppearance, RTLCResetBehavior, RTLCResetAll
 };
+
 static NSArray<NSString *> *RTLCKeysForReset(RTLCResetScope scope) {
-    switch (scope) {
-        case RTLCResetPosition:
-            return @[RTLCSideKey, RTLCHeightKey, RTLCLegacyHeightKey];
-        case RTLCResetAppearance:
-            return @[RTLCSizeKey, RTLCOpacityKey, RTLCSizePercentKey, RTLCActivePercentKey, RTLCIdlePercentKey];
-        case RTLCResetBehavior:
-            return @[RTLCIdleKey, RTLCIdleDelayKey, RTLCIslandKey, RTLCSettingsGestureKey, RTLCSettingsHoldKey, RTLCSettingsDoubleKey, RTLCDragHoldKey, RTLCIdleDepthKey];
-        case RTLCResetAll:
-            return RTLCProfileKeys();
-    }
-    return @[];
+    static const struct { uint8_t loc, len; } ranges[4] = {
+        {0, 3}, {3, 5}, {8, 8}, {0, RTLCKeyCount}
+    };
+    if (scope < RTLCResetPosition || scope > RTLCResetAll) return @[];
+    return [RTLCProfileKeys() subarrayWithRange:NSMakeRange(ranges[scope].loc, ranges[scope].len)];
 }
+
 static NSString *RTLCResetTitle(RTLCResetScope scope) {
-    switch (scope) {
-        case RTLCResetPosition: return RTLCText(@"仅恢复停靠位置",
-            @"Reset Position Only",
-            @"僅恢復停靠位置",
-            @"位置のみリセット",
-            @"위치만 초기화");
-        case RTLCResetAppearance: return RTLCText(@"仅恢复外观设置",
-            @"Reset Appearance Only",
-            @"僅恢復外觀設定",
-            @"外観設定のみリセット",
-            @"외관 설정만 초기화");
-        case RTLCResetBehavior: return RTLCText(@"仅恢复操作设置",
-            @"Reset Controls Only",
-            @"僅恢復操作設定",
-            @"操作設定のみリセット",
-            @"조작 설정만 초기화");
-        case RTLCResetAll: return RTLCText(@"恢复全部默认设置",
-            @"Reset All to Defaults",
-            @"恢復全部預設設定",
-            @"すべて初期設定に戻す",
-            @"모든 설정 초기화");
-    }
-    return @"";
+    static const uint8_t ids[4] = {
+        RTLC_S_RESET_POS_TITLE, RTLC_S_RESET_APP_TITLE, RTLC_S_RESET_BEH_TITLE, RTLC_S_RESET_ALL_TITLE
+    };
+    return (scope >= RTLCResetPosition && scope <= RTLCResetAll) ? RTLCText(ids[scope]) : @"";
 }
 
 typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTLCTimingDouble, RTLCTimingDrag };
@@ -303,34 +282,17 @@ typedef NS_ENUM(NSInteger, RTLCTimingKind) { RTLCTimingIdle, RTLCTimingHold, RTL
 static NSInteger RTLCTimingMin(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 0 : kind == RTLCTimingHold ? 60 : 20; }
 static NSInteger RTLCTimingMax(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 600 : kind == RTLCTimingHold ? 120 : 50; }
 static NSInteger RTLCTimingDefault(RTLCTimingKind kind) {
-    return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100) : kind == RTLCTimingDrag ? lround(RTLCHoldDuration * 100) : lround(RTLCDoubleTapInterval * 100);
+    return kind == RTLCTimingIdle ? 300 : kind == RTLCTimingHold ? lround(RTLCSettingsDuration * 100)
+         : kind == RTLCTimingDrag ? lround(RTLCHoldDuration * 100) : lround(RTLCDoubleTapInterval * 100);
 }
 static NSInteger RTLCTimingStep(RTLCTimingKind kind) { return kind == RTLCTimingIdle ? 100 : 5; }
 static NSInteger RTLCTimingClamp(RTLCTimingKind kind, NSInteger value) {
-    NSInteger bounded = MAX(RTLCTimingMin(kind), MIN(value, RTLCTimingMax(kind)));
-    return kind == RTLCTimingIdle ? (bounded / 100) * 100 : bounded;
+    NSInteger clamped = MAX(RTLCTimingMin(kind), MIN(value, RTLCTimingMax(kind)));
+    return kind == RTLCTimingIdle ? (clamped / 100) * 100 : clamped;
 }
 static NSString *RTLCTimingTitle(RTLCTimingKind kind) {
-    if (kind == RTLCTimingIdle) return RTLCText(@"收起延时",
-            @"Retraction Delay",
-            @"收起延遲",
-            @"収納までの時間",
-            @"접기 지연 시간");
-    if (kind == RTLCTimingDrag) return RTLCText(@"拖动解锁时长",
-            @"Drag Unlock Delay",
-            @"拖動解鎖時長",
-            @"ドラッグ解除時間",
-            @"드래그 잠금 해제 시간");
-    if (kind == RTLCTimingHold) return RTLCText(@"长按时长",
-            @"Hold Duration",
-            @"長按時長",
-            @"長押し時間",
-            @"길게 누르기 시간");
-    return RTLCText(@"双击间隔",
-            @"Double-Tap Interval",
-            @"點兩下間隔",
-            @"ダブルタップ間隔",
-            @"두 번 탭 간격");
+    static const uint8_t ids[4] = { RTLC_S_TIME_IDLE, RTLC_S_TIME_HOLD, RTLC_S_TIME_DOUBLE, RTLC_S_TIME_DRAG };
+    return RTLCText(ids[kind]);
 }
 static NSString *RTLCTimingDigits(NSInteger value) {
     return [NSString stringWithFormat:@"%ld.%02ld", (long)(value / 100), (long)(value % 100)];
@@ -339,7 +301,7 @@ static NSString *RTLCTimingCompactDigits(NSInteger value) {
     return value % 100 ? RTLCTimingDigits(value) : [NSString stringWithFormat:@"%ld", (long)(value / 100)];
 }
 static NSString *RTLCTimingValue(NSInteger value) {
-    return [NSString stringWithFormat:RTLCText(@"%@ 秒", @"%@ s", @"%@ 秒", @"%@ 秒", @"%@초"), RTLCTimingDigits(value)];
+    return [NSString stringWithFormat:RTLCText(RTLC_S_SECONDS_FMT), RTLCTimingDigits(value)];
 }
 
 // The legacy popover does not use the modern source-item morph. Animate
@@ -368,134 +330,334 @@ static void RTLCClearLegacyPopoverAnimation(UIViewController *controller) {
     [(controller.presentationController.presentedView ?: controller.view).layer removeAnimationForKey:@"RTLC.LegacyPopover"];
 }
 
-@interface RTLCTimingPicker : UIViewController <UIPickerViewDataSource, UIPickerViewDelegate, UIPopoverPresentationControllerDelegate>
-@property(nonatomic) RTLCTimingKind kind;
-@property(nonatomic) NSInteger initialValue;
-@property(nonatomic, copy) void (^onValueChange)(NSInteger value);
+// Observe the same touch as the glass. Use coordinates of the stationary overlay,
+// so moving the key underneath the finger never changes the measured distance.
+@interface RTLCEdgeTouch : UIGestureRecognizer {
+@package
+    __weak UIView *_coordinateView;
+    RTLCGesture _input;
+}
+- (void)recordPoint:(UITouch *)touch RTLC_DIRECT;
+@end
+
+@implementation RTLCEdgeTouch
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.state != UIGestureRecognizerStatePossible || touches.count != 1) {
+        self.state = self.state == UIGestureRecognizerStatePossible
+            ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateCancelled;
+        return;
+    }
+    UITouch *touch = touches.anyObject;
+    CGPoint p = [touch preciseLocationInView:_coordinateView];
+    _input = RTLCBegin(p.x, p.y, touch.timestamp);
+    self.state = UIGestureRecognizerStateBegan;
+}
+- (void)recordPoint:(UITouch *)touch {
+    CGPoint p = [touch preciseLocationInView:_coordinateView];
+    RTLCSample(&_input, p.x, p.y, touch.timestamp);
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self recordPoint:touches.anyObject];
+    self.state = UIGestureRecognizerStateChanged;
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self recordPoint:touches.anyObject];
+    self.state = UIGestureRecognizerStateEnded;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.state = UIGestureRecognizerStateCancelled;
+}
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+@end
+
+// This field is only a local drawing host, never an input or a separate window.
+@interface RTLCCaptureField : UITextField
+@end
+@implementation RTLCCaptureField
+- (BOOL)canBecomeFirstResponder { return NO; }
+@end
+
+// A reset takes priority over any finger already on a settings slider.
+@interface RTLCSettingsSlider : UISlider {
+@package
+    BOOL _ignoresTracking;
+    RTLCSliderTickFeedback _tickFeedback;
+}
+@end
+
+@implementation RTLCSettingsSlider
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    _ignoresTracking = NO;
+    return [super beginTrackingWithTouch:touch withEvent:event];
+}
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    return _ignoresTracking ? NO : [super continueTrackingWithTouch:touch withEvent:event];
+}
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (!_ignoresTracking) [super endTrackingWithTouch:touch withEvent:event];
+}
+- (void)accessibilityIncrement {
+    _ignoresTracking = NO;
+    [super accessibilityIncrement];
+}
+- (void)accessibilityDecrement {
+    _ignoresTracking = NO;
+    [super accessibilityDecrement];
+}
+@end
+
+@class RTLCEdgeOverlay, RTLCSettingsController;
+
+typedef struct {
+    BOOL followingActiveSlider, idlePreviewQueued, appearanceTracking;
+    BOOL sharingAvailable, sharingEnabled, sharingExcluded, sharingHasProfile;
+    BOOL doubleTapSettings, idleRetraction, islandAvoidance, captureRequested;
+    BOOL previewIdle, closingRequested, observingInteractiveDismissal;
+    float activeThumbPercent;
+    NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
+    NSInteger sizePercent, activePercent, idlePercent;
+    RTLCCaptureStatus captureStatus;
+    CGFloat footerAlignmentTableWidth;
+    NSUInteger generation;
+} RTLCSettingsState;
+
+typedef struct {
+    BOOL usingSharedProfile, usesDefaultDockHeight, observingDevice, usesNativeGlass;
+    BOOL leading, idleRetraction, islandAvoidance;
+    BOOL settingsClosing, closingTapTracking, returnAfterSettings, settingsTouchTracking;
+    BOOL captureRequested, captureAttempted, previewIdle, legacyHeight;
+    BOOL tracking, holdFired, doubleTapSettings, completingSettingsDoubleTap;
+    BOOL suspended, opening;
+    int blockedDockSide;
+    NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
+    NSInteger sizePercent, activePercent, idlePercent;
+    RTLCCaptureStatus captureStatus;
+    NSUInteger geometryGeneration, settingsGeneration, requestID;
+    CGFloat fraction, landscapeFraction;
+    NSTimeInterval waitingTapDeadline, nextOpenTime;
+    CGPoint startCenter;
+    CGRect previousArea;
+} RTLCOverlayState;
+
+typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
+    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection,
+    RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
+};
+
+enum {
+    RTLCResetButtonTagBase = 400,
+    RTLCEntryChoiceTag = 510,
+    RTLCDepthChoiceTag = 511,
+    RTLCTimingRowTag = 301
+};
+
+@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate> {
+@package
+    RTLCSettingsState _s;
+    __weak RTLCEdgeOverlay *_overlay;
+    UISelectionFeedbackGenerator *_sliderFeedback;
+    NSArray<UILabel *> *_captureFooterLabels;
+    NSArray<UILabel *> *_behaviorFooterLabels;
+    __weak UILabel *_globalFooterLabel;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_footerLeadingBySection;
+}
+- (void)beginConfirmedClose RTLC_DIRECT;
+- (void)notifyDismiss RTLC_DIRECT;
+- (NSString *)footerTextForSection:(NSInteger)section RTLC_DIRECT;
+- (void)refreshCaptureFooter RTLC_DIRECT;
+- (void)refreshBehaviorFooter RTLC_DIRECT;
+- (NSArray<NSString *> *)footerMessagesForSection:(NSInteger)section RTLC_DIRECT;
+- (UIFont *)footerFont RTLC_DIRECT;
+- (UILayoutGuide *)titleGuideInView:(UIView *)view RTLC_DIRECT;
+- (UIEdgeInsets)footerTextInsetsForTableView:(UITableView *)tableView section:(NSInteger)section RTLC_DIRECT;
+- (void)updateCaptureStatus:(RTLCCaptureStatus)status RTLC_DIRECT;
+- (void)commitSettings RTLC_DIRECT;
+- (NSString *)appearanceName:(NSInteger)row RTLC_DIRECT;
+- (NSInteger)appearancePercent:(NSInteger)row RTLC_DIRECT;
+- (void)configureIdleRange:(UISlider *)slider activePercent:(float)activePercent RTLC_DIRECT;
+- (void)updateAppearanceControls:(NSInteger)row synchronizeSlider:(BOOL)sync RTLC_DIRECT;
+- (void)setAppearanceRow:(NSInteger)row percent:(double)raw settle:(BOOL)settle RTLC_DIRECT;
+- (void)applySlider:(UISlider *)slider settle:(BOOL)settle RTLC_DIRECT;
+- (void)previewLinkedIdleThumb:(float)activePercent RTLC_DIRECT;
+- (RTLCSettingsSlider *)makeAppearanceSlider:(NSInteger)row RTLC_DIRECT;
+- (void)resetVisibleAppearanceSlider:(NSInteger)row RTLC_DIRECT;
+- (UITableViewCell *)appearanceCell:(NSInteger)row RTLC_DIRECT;
+- (void)selectChoice:(NSInteger)choice isDepth:(BOOL)isDepth button:(UIButton *)button RTLC_DIRECT;
+- (void)updateChoiceButton:(UIButton *)button isDepth:(BOOL)isDepth RTLC_DIRECT;
+- (NSInteger)valueForTimingKind:(RTLCTimingKind)kind RTLC_DIRECT;
+- (void)applyTimingKind:(RTLCTimingKind)kind value:(NSInteger)value RTLC_DIRECT;
+- (void)configureTimingCell:(UITableViewCell *)cell kind:(RTLCTimingKind)kind RTLC_DIRECT;
+- (void)refreshTimingRows RTLC_DIRECT;
+- (NSIndexPath *)syncRowPath RTLC_DIRECT;
+- (BOOL)usesGlobalSettings RTLC_DIRECT;
+- (NSString *)syncTitleForGlobal:(BOOL)usingGlobal RTLC_DIRECT;
+- (void)confirmProfileSync RTLC_DIRECT;
+- (NSString *)titleForDepth:(NSInteger)depth RTLC_DIRECT;
+- (void)syncVisibleSettingSwitch:(BOOL)value section:(NSInteger)section row:(NSInteger)row RTLC_DIRECT;
+- (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing idleWasOn:(BOOL)idleWasOn resetting:(BOOL)resetting RTLC_DIRECT;
+- (void)performRestoreDefaults:(RTLCResetScope)scope RTLC_DIRECT;
+@end
+
+@interface RTLCEdgeOverlay : UIView <UIGestureRecognizerDelegate> {
+@package
+    RTLCOverlayState _s;
+    NSURL *_sharedProfileURL;
+    NSString *_sharedAppID;
+    __weak UIWindowScene *_observedScene;
+    UIView *_carrier;
+    UIView *_legacyMaterial;
+    UIVisualEffectView *_glass;
+    __weak UINavigationController *_settingsPanel;
+    RTLCCaptureField *_captureField;
+    __weak UIView *_captureCanvas;
+    UIImpactFeedbackGenerator *_holdFeedback;
+    UIImpactFeedbackGenerator *_tapFeedback;
+    UISelectionFeedbackGenerator *_settingsFeedback;
+    RTLCEdgeTouch *_touch;
+    __weak UIAlertController *_failureAlert;
+}
+- (NSDictionary *)readEffectiveProfile RTLC_DIRECT;
+- (NSDictionary *)refreshEffectiveProfile RTLC_DIRECT;
+- (void)persistProfilePatch:(NSDictionary *)patch RTLC_DIRECT;
+- (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state RTLC_DIRECT;
+- (void)updateLegacyOutlineColor RTLC_DIRECT;
+- (BOOL)concernsMe:(NSNotification *)note RTLC_DIRECT;
+- (void)updateShadowGeometry RTLC_DIRECT;
+- (void)moveCarrierToCenter:(CGPoint)center RTLC_DIRECT;
+- (void)cancelInteraction RTLC_DIRECT;
+- (void)suspendOverlay RTLC_DIRECT;
+- (void)resumeOverlay RTLC_DIRECT;
+- (void)checkRotation RTLC_DIRECT;
+- (void)stopRotationUpdates RTLC_DIRECT;
+- (int)landscapeCameraSide RTLC_DIRECT;
+- (int)currentBlockedDockSide RTLC_DIRECT;
+- (BOOL)visibleDockLeading RTLC_DIRECT;
+- (void)resizeButton RTLC_DIRECT;
+- (CGRect)safeMovementArea RTLC_DIRECT;
+- (CGRect)movementAreaForSafeArea:(CGRect)safe RTLC_DIRECT;
+- (CGPoint)parkedCenter RTLC_DIRECT;
+- (void)reportCaptureStatus:(RTLCCaptureStatus)status RTLC_DIRECT;
+- (CGRect)captureFieldFrame RTLC_DIRECT;
+- (void)restorePlainAppearance RTLC_DIRECT;
+- (BOOL)captureCanvas:(UIView *)canvas fitsRect:(CGRect *)placement RTLC_DIRECT;
+- (void)refreshCaptureLayer RTLC_DIRECT;
+- (CGRect)targetAround:(CGPoint)center RTLC_DIRECT;
+- (BOOL)settingsHasActiveSubpanel RTLC_DIRECT;
+- (void)updateSettingsAccessibilityHint RTLC_DIRECT;
+- (BOOL)settingsAppearanceTracking RTLC_DIRECT;
+- (void)wakeOverlay RTLC_DIRECT;
+- (void)animateScaleX:(CGFloat)sx y:(CGFloat)sy duration:(NSTimeInterval)duration extra:(UIViewAnimationOptions)extra RTLC_DIRECT;
+- (void)fireHoldFeedback RTLC_DIRECT;
+- (void)settleWithVelocity:(CGPoint)v RTLC_DIRECT;
+- (void)dragGesture:(RTLCGesture)g RTLC_DIRECT;
+- (void)dockWithVelocity:(CGPoint)v RTLC_DIRECT;
+- (void)clearPendingTap RTLC_DIRECT;
+- (BOOL)openSettingsWithFeedback:(BOOL)feedback RTLC_DIRECT;
+- (void)returnToLCWithFeedback:(BOOL)feedback RTLC_DIRECT;
+- (void)panelWillCloseWithGeneration:(NSUInteger)generation RTLC_DIRECT;
+- (void)panelDidDismissWithGeneration:(NSUInteger)generation RTLC_DIRECT;
+- (void)panelDidChangeSettingsGesture:(BOOL)doubleTap RTLC_DIRECT;
+- (void)panelDidChangeIdleDepth:(NSInteger)depth RTLC_DIRECT;
+- (void)panelDidChangeTiming:(RTLCTimingKind)kind value:(NSInteger)value RTLC_DIRECT;
+- (BOOL)panel:(RTLCSettingsController *)panel didChangeSharing:(BOOL)globalSwitch enabled:(BOOL)enabled RTLC_DIRECT;
+- (BOOL)panel:(RTLCSettingsController *)panel didSyncUsingGlobal:(BOOL)usingGlobal RTLC_DIRECT;
+- (BOOL)panel:(RTLCSettingsController *)panel didResetScope:(RTLCResetScope)scope RTLC_DIRECT;
+- (void)panelDidUpdateSettings:(RTLCSettingsController *)panel RTLC_DIRECT;
+@end
+
+@interface RTLCTimingPicker : UIViewController <UIPickerViewDataSource, UIPickerViewDelegate, UIPopoverPresentationControllerDelegate> {
+@package
+    RTLCTimingKind _kind;
+    NSInteger _initialValue;
+    __weak RTLCSettingsController *_panel;
+}
 @end
 
 @implementation RTLCTimingPicker
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    RTLCAnimateLegacyPopover(self, YES);
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    RTLCAnimateLegacyPopover(self, NO);
-}
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    RTLCClearLegacyPopoverAnimation(self);
-}
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; RTLCAnimateLegacyPopover(self, YES); }
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; RTLCAnimateLegacyPopover(self, NO); }
+- (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; RTLCClearLegacyPopoverAnimation(self); }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.clearColor;
     UIPickerView *picker = [UIPickerView new];
-    picker.accessibilityLabel = RTLCTimingTitle(self.kind);
-    picker.translatesAutoresizingMaskIntoConstraints = NO;
+    picker.accessibilityLabel = RTLCTimingTitle(_kind);
     picker.dataSource = self;
     picker.delegate = self;
     [self.view addSubview:picker];
-    UILayoutGuide *area = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [picker.leadingAnchor constraintEqualToAnchor:area.leadingAnchor constant:8],
-        [picker.trailingAnchor constraintEqualToAnchor:area.trailingAnchor constant:-8],
-        [picker.topAnchor constraintEqualToAnchor:area.topAnchor],
-        [picker.bottomAnchor constraintEqualToAnchor:area.bottomAnchor]
-    ]];
-    [picker selectRow:(self.initialValue - RTLCTimingMin(self.kind)) / RTLCTimingStep(self.kind)
-          inComponent:0 animated:NO];
+    RTLCPin(picker, self.view.safeAreaLayoutGuide, nil, 8, NO);
+    [picker selectRow:(_initialValue - RTLCTimingMin(_kind)) / RTLCTimingStep(_kind) inComponent:0 animated:NO];
 }
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
     return UIModalPresentationNone;
 }
 - (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)picker { return 1; }
 - (NSInteger)pickerView:(UIPickerView *)picker numberOfRowsInComponent:(NSInteger)component {
-    return (RTLCTimingMax(self.kind) - RTLCTimingMin(self.kind)) / RTLCTimingStep(self.kind) + 1;
+    return (RTLCTimingMax(_kind) - RTLCTimingMin(_kind)) / RTLCTimingStep(_kind) + 1;
 }
 - (NSString *)pickerView:(UIPickerView *)picker titleForRow:(NSInteger)row forComponent:(NSInteger)component {
-    NSInteger value = RTLCTimingMin(self.kind) + RTLCTimingStep(self.kind) * row;
-    return self.kind == RTLCTimingIdle ? RTLCTimingCompactDigits(value) : RTLCTimingDigits(value);
+    NSInteger value = RTLCTimingMin(_kind) + RTLCTimingStep(_kind) * row;
+    return _kind == RTLCTimingIdle ? RTLCTimingCompactDigits(value) : RTLCTimingDigits(value);
 }
 - (void)pickerView:(UIPickerView *)picker didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
-    NSInteger value = RTLCTimingMin(self.kind) + RTLCTimingStep(self.kind) * row;
-    if (self.onValueChange) self.onValueChange(RTLCTimingClamp(self.kind, value));
+    NSInteger value = RTLCTimingMin(_kind) + RTLCTimingStep(_kind) * row;
+    [_panel applyTimingKind:_kind value:RTLCTimingClamp(_kind, value)];
 }
 @end
 
 // Keep timing row geometry in the cell's own layout margins, rather than
 // relying on the SDK-dependent accessory-view reservation.
-@interface RTLCTimingCell : UITableViewCell
-@property(nonatomic, strong) UILabel *timingLabel, *unitLabel;
-@property(nonatomic, strong) UIButton *valueButton;
-@end
-
-@implementation RTLCTimingCell
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
-    if (!(self = [super initWithStyle:style reuseIdentifier:identifier])) return nil;
-    self.selectionStyle = UITableViewCellSelectionStyleNone;
-    _timingLabel = [UILabel new];
-    _timingLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    _timingLabel.adjustsFontForContentSizeCategory = YES;
-    _timingLabel.textColor = UIColor.labelColor;
-    _timingLabel.numberOfLines = 0;
-    _timingLabel.isAccessibilityElement = NO; // the value button announces the title and value
-    [_timingLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [_timingLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    _valueButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    _valueButton.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
-    [_valueButton setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [_valueButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    _unitLabel = [UILabel new];
-    _unitLabel.text = RTLCText(@"秒", @"s", @"秒", @"秒", @"초");
-    _unitLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    _unitLabel.adjustsFontForContentSizeCategory = YES;
-    _unitLabel.textColor = UIColor.secondaryLabelColor;
-    _unitLabel.isAccessibilityElement = NO;
-    [_unitLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [_unitLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *value = [[UIStackView alloc] initWithArrangedSubviews:@[_valueButton, _unitLabel]];
+static UITableViewCell *RTLCMakeTimingCell(id target, SEL action) {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UILabel *timingLabel = [UILabel new];
+    timingLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    timingLabel.adjustsFontForContentSizeCategory = YES;
+    timingLabel.textColor = UIColor.labelColor;
+    timingLabel.numberOfLines = 0;
+    timingLabel.isAccessibilityElement = NO; // the value button announces the title and value
+    RTLCSetHPriority(timingLabel, UILayoutPriorityDefaultLow);
+    UIButton *valueButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    valueButton.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    RTLCSetHPriority(valueButton, UILayoutPriorityRequired);
+    [valueButton addTarget:target action:action forControlEvents:UIControlEventPrimaryActionTriggered];
+    UILabel *unitLabel = [UILabel new];
+    unitLabel.text = RTLCText(RTLC_S_SECONDS_UNIT);
+    unitLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    unitLabel.adjustsFontForContentSizeCategory = YES;
+    unitLabel.textColor = UIColor.secondaryLabelColor;
+    unitLabel.isAccessibilityElement = NO;
+    RTLCSetHPriority(unitLabel, UILayoutPriorityRequired);
+    UIStackView *value = [[UIStackView alloc] initWithArrangedSubviews:@[valueButton, unitLabel]];
     value.alignment = UIStackViewAlignmentCenter;
     value.spacing = 5;
-    [value setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [value setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_timingLabel, value]];
+    RTLCSetHPriority(value, UILayoutPriorityRequired);
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[timingLabel, value]];
+    row.tag = RTLCTimingRowTag;
     row.alignment = UIStackViewAlignmentCenter;
     row.spacing = 8;
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.contentView addSubview:row];
-    UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [row.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-        [row.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-        [row.topAnchor constraintEqualToAnchor:margins.topAnchor],
-        [row.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor]
-    ]];
-    return self;
+    [cell.contentView addSubview:row];
+    RTLCPin(row, cell.contentView.layoutMarginsGuide, nil, 0, NO);
+    return cell;
+}
+
+// A native settings-style list for new OS hosts using the legacy design.
+@interface RTLCLegacyChoiceController : UITableViewController <UIPopoverPresentationControllerDelegate> {
+@package
+    NSArray<NSString *> *_choices;
+    CGFloat _rowHeights[3];
+    BOOL _requiresScrolling;
+    BOOL _isDepth;
+    NSInteger _selectedRow;
+    __weak RTLCSettingsController *_panel;
+    __weak UIButton *_sourceButton;
 }
 @end
 
-// A native settings-style list for new OS hosts using the legacy design.
-@interface RTLCLegacyChoiceController : UITableViewController <UIPopoverPresentationControllerDelegate>
-@property(nonatomic, copy) NSArray<NSString *> *choices;
-@property(nonatomic, copy) NSArray<NSNumber *> *rowHeights;
-@property(nonatomic) BOOL requiresScrolling;
-@property(nonatomic) NSInteger selectedRow;
-@property(nonatomic, copy) void (^onChoice)(NSInteger row);
-@end
 @implementation RTLCLegacyChoiceController
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    RTLCAnimateLegacyPopover(self, YES);
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    RTLCAnimateLegacyPopover(self, NO);
-}
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    RTLCClearLegacyPopoverAnimation(self);
-}
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; RTLCAnimateLegacyPopover(self, YES); }
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; RTLCAnimateLegacyPopover(self, NO); }
+- (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; RTLCClearLegacyPopoverAnimation(self); }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.clearColor;
@@ -506,159 +668,93 @@ static void RTLCClearLegacyPopoverAnimation(UIViewController *controller) {
     self.tableView.contentInset = UIEdgeInsetsZero;
     self.tableView.bounces = NO;
     self.tableView.alwaysBounceVertical = NO;
-    self.tableView.scrollEnabled = self.requiresScrolling;
-    self.tableView.showsVerticalScrollIndicator = self.requiresScrolling;
+    self.tableView.scrollEnabled = _requiresScrolling;
+    self.tableView.showsVerticalScrollIndicator = _requiresScrolling;
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     // Only allow scrolling when accessibility sizing or an unusually small
     // presentation truly makes the list taller than its viewport.
-    BOOL overflow = self.requiresScrolling || self.tableView.contentSize.height > CGRectGetHeight(self.tableView.bounds) + 2;
+    BOOL overflow = _requiresScrolling || self.tableView.contentSize.height > CGRectGetHeight(self.tableView.bounds) + 2;
     self.tableView.scrollEnabled = overflow;
     self.tableView.showsVerticalScrollIndicator = overflow;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)path {
-    return path.row >= 0 && (NSUInteger)path.row < self.rowHeights.count ? self.rowHeights[path.row].doubleValue : 44;
+    return path.row >= 0 && path.row < 3 && (NSUInteger)path.row < _choices.count ? _rowHeights[path.row] : 44;
 }
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
     return UIModalPresentationNone;
 }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.choices.count;
-}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return _choices.count; }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    content.text = self.choices[path.row];
+    content.text = _choices[path.row];
     content.textProperties.numberOfLines = 0;
     cell.contentConfiguration = content;
     cell.backgroundColor = UIColor.clearColor;
     cell.tintColor = UIColor.systemBlueColor;
-    cell.accessoryType = path.row == self.selectedRow ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-    if ((NSUInteger)path.row + 1 == self.choices.count) {
+    cell.accessoryType = path.row == _selectedRow ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    if ((NSUInteger)path.row + 1 == _choices.count) {
         // No divider or empty strip after the final native cell.
         cell.separatorInset = UIEdgeInsetsMake(0, MAX(CGRectGetWidth(tableView.bounds), self.preferredContentSize.width) + 1, 0, 0);
     }
-    if (path.row == self.selectedRow) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
+    if (path.row == _selectedRow) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.row < 0 || (NSUInteger)path.row >= self.choices.count) return;
-    self.selectedRow = path.row;
-    if (self.onChoice) self.onChoice(path.row);
+    if (path.row < 0 || (NSUInteger)path.row >= _choices.count) return;
+    _selectedRow = path.row;
+    [_panel selectChoice:(_isDepth ? path.row : (path.row == 0)) isDepth:_isDepth button:_sourceButton];
     [self dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 @end
-
-@interface RTLCSettingsController : UITableViewController <UIAdaptivePresentationControllerDelegate>
-@property(nonatomic) BOOL followingActiveSlider, idlePreviewQueued, appearanceTracking;
-@property(nonatomic, strong) UISelectionFeedbackGenerator *sliderFeedback;
-@property(nonatomic) BOOL sharingAvailable, sharingEnabled, sharingExcluded, sharingHasProfile;
-@property(nonatomic, copy) BOOL (^onSync)(BOOL usingGlobal);
-@property(nonatomic) BOOL doubleTapSettings;
-@property(nonatomic, copy) void (^onSettingsGestureChange)(BOOL doubleTap);
-@property(nonatomic, copy) BOOL (^onReset)(RTLCResetScope scope);
-@property(nonatomic, copy) BOOL (^onSharingChange)(BOOL globalSwitch, BOOL enabled);
-@property(nonatomic) float activeThumbPercent;
-@property(nonatomic) BOOL idleRetraction, islandAvoidance, captureRequested;
-@property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
-@property(nonatomic, copy) void (^onDepthChange)(NSInteger depth);
-@property(nonatomic, copy) void (^onTimingChange)(RTLCTimingKind kind, NSInteger value);
-@property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
-@property(nonatomic) BOOL previewIdle;
-@property(nonatomic) RTLCCaptureStatus captureStatus;
-@property(nonatomic, copy) NSArray<UILabel *> *captureFooterLabels, *behaviorFooterLabels;
-@property(nonatomic, weak) UILabel *globalFooterLabel;
-@property(nonatomic) CGFloat footerAlignmentTableWidth;
-@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *footerLeadingBySection;
-@property(nonatomic, copy) void (^onChange)(BOOL retract, BOOL island, BOOL capture,
-                                            NSInteger size, NSInteger active, NSInteger idle, BOOL previewIdle);
-@property(nonatomic, copy) void (^onClosing)(void);
-@property(nonatomic, copy) void (^onDismiss)(void);
-@property(nonatomic) BOOL closingRequested, observingInteractiveDismissal;
-- (void)updateCaptureStatus:(RTLCCaptureStatus)status;
-- (void)closeSettings;
-- (void)refreshTimingRows;
-- (void)openTimingPicker:(UIButton *)chip;
-- (void)refreshBehaviorFooter;
-- (void)updateDepthButton:(UIButton *)button;
-- (void)updateSettingsGestureButton:(UIButton *)button;
-- (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing idleWasOn:(BOOL)idleWasOn resetting:(BOOL)resetting;
-@end
-
-typedef NS_ENUM(NSInteger, RTLCSettingsSection) {
-    RTLCAppearanceSection, RTLCBehaviorSection, RTLCEntrySection, RTLCGlobalSection, RTLCCaptureSection, RTLCPartialResetSection, RTLCFullResetSection, RTLCSectionCount
-};
-
-static const NSInteger RTLCResetButtonTagBase = 400;
-static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 
 @implementation RTLCSettingsController
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.estimatedSectionFooterHeight = 0;
-    self.title = RTLCText(@"侧键设置",
-            @"Edge Button Settings",
-            @"側鍵設定",
-            @"エッジボタン設定",
-            @"엣지 버튼 설정");
+    self.title = RTLCText(RTLC_S_SETTINGS_TITLE);
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeSettings)];
 }
 - (void)beginConfirmedClose {
-    if (self.closingRequested) return;
-    self.closingRequested = YES;
-    if (self.onClosing) self.onClosing();
+    if (_s.closingRequested) return;
+    _s.closingRequested = YES;
+    [_overlay panelWillCloseWithGeneration:_s.generation];
+}
+- (void)notifyDismiss {
+    [_overlay panelDidDismissWithGeneration:_s.generation];
 }
 - (void)closeSettings {
-    if (self.closingRequested) return;
+    if (_s.closingRequested) return;
     [self beginConfirmedClose];
     [self.view endEditing:YES];
-    [self dismissViewControllerAnimated:YES completion:self.onDismiss];
+    __weak RTLCSettingsController *weakSelf = self;
+    [self dismissViewControllerAnimated:YES completion:^{ [weakSelf notifyDismiss]; }];
 }
 - (void)presentationControllerWillDismiss:(UIPresentationController *)presentationController {
-    if (self.closingRequested || self.observingInteractiveDismissal) return;
+    if (_s.closingRequested || _s.observingInteractiveDismissal) return;
     id<UIViewControllerTransitionCoordinator> coordinator = presentationController.presentedViewController.transitionCoordinator;
     if (!coordinator || !coordinator.isInteractive) return;
-    self.observingInteractiveDismissal = YES;
+    _s.observingInteractiveDismissal = YES;
     __weak RTLCSettingsController *weakSelf = self;
     [coordinator notifyWhenInteractionChangesUsingBlock:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         RTLCSettingsController *panel = weakSelf;
-        panel.observingInteractiveDismissal = NO;
+        if (!panel) return;
+        panel->_s.observingInteractiveDismissal = NO;
         if (!context.isCancelled) [panel beginConfirmedClose];
     }];
 }
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
-    if (self.onDismiss) self.onDismiss();
+    [self notifyDismiss];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == RTLCAppearanceSection) return RTLCText(@"外观",
-            @"Appearance",
-            @"外觀",
-            @"外観",
-            @"외관");
-    if (section == RTLCBehaviorSection) return RTLCText(@"侧键行为",
-            @"Edge Button Behavior",
-            @"側鍵行為",
-            @"エッジボタンの動作",
-            @"엣지 버튼 동작");
-    if (section == RTLCEntrySection) return RTLCText(@"进入设置",
-            @"Open Settings",
-            @"進入設定",
-            @"設定を開く",
-            @"설정 열기");
-    if (section == RTLCGlobalSection) return RTLCText(@"全局设置",
-            @"Global Settings",
-            @"全域設定",
-            @"グローバル設定",
-            @"전역 설정");
-    if (section == RTLCCaptureSection) return RTLCText(@"实验性",
-            @"Experimental",
-            @"實驗性",
-            @"実験的",
-            @"실험적");
-    return nil;
+    static const uint8_t headers[5] = {
+        RTLC_S_SEC_APPEARANCE, RTLC_S_SEC_BEHAVIOR, RTLC_S_SEC_ENTRY, RTLC_S_SEC_GLOBAL, RTLC_S_SEC_EXPERIMENTAL
+    };
+    return (section >= 0 && section < 5) ? RTLCText(headers[section]) : nil;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     NSString *title = [self tableView:tableView titleForHeaderInSection:section];
@@ -672,147 +768,65 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RTLCSectionCount; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == RTLCGlobalSection) return self.sharingAvailable ? (self.sharingEnabled ? 3 : 2) : 1;
-    if (section == RTLCBehaviorSection) return self.idleRetraction ? 5 : 3;
+    if (section == RTLCGlobalSection) return _s.sharingAvailable ? (_s.sharingEnabled ? 3 : 2) : 1;
+    if (section == RTLCBehaviorSection) return _s.idleRetraction ? 5 : 3;
     if (section == RTLCEntrySection) return 2;
     if (section == RTLCPartialResetSection) return RTLCResetAll;
     return section == RTLCAppearanceSection ? 3 : 1;
 }
 - (NSString *)footerTextForSection:(NSInteger)section {
-    if (section == RTLCAppearanceSection) return RTLCText(@"点击右侧百分比可精确输入。静止上限跟随活跃值，但不会覆盖你原本的静止值。",
-            @"Tap a percentage on the right to enter an exact value. The idle limit follows the active value without overwriting your original idle value.",
-            @"點一下右側百分比可精確輸入。靜止上限跟隨活躍值，但不會覆蓋你原本的靜止值。",
-            @"右側のパーセンテージをタップすると数値を直接入力できます。静止時の上限はアクティブ値に従いますが、元の静止値は上書きされません。",
-            @"오른쪽 퍼센트를 탭하면 정확한 값을 입력할 수 있습니다. 대기 상태의 상한은 활성 값에 맞춰지지만, 원래의 대기 값은 덮어쓰지 않습니다.");
+    if (section == RTLCAppearanceSection) return RTLCText(RTLC_S_FOOTER_APPEARANCE);
     if (section == RTLCGlobalSection) {
-        if (!self.sharingAvailable) return RTLCText(@"当前 LiveContainer 环境不支持跨 App 全局设置。",
-            @"This LiveContainer environment doesn't support cross-app global settings.",
-            @"目前 LiveContainer 環境不支援跨 App 全域設定。",
-            @"この LiveContainer 環境では App 間のグローバル設定に対応していません。",
-            @"현재 LiveContainer 환경에서는 앱 간 전역 설정을 지원하지 않습니다.");
-        NSString *base = RTLCText(@"使用全局设置时，改动会同步至所有未排除的 App，不影响各 App 的独立设置。关闭后，各 App 使用各自的独立设置；再次开启时，继续使用上次的全局设置。",
-            @"While global settings are active, changes sync to all non-excluded apps without affecting per-app settings. When disabled, each app uses its own per-app settings; enabling again resumes the previous global settings.",
-            @"使用全域設定時，變動會同步至所有未排除的 App，不影響各 App 的獨立設定。關閉後，各 App 使用各自的獨立設定；再次開啟時，繼續使用上次的全域設定。",
-            @"グローバル設定の使用中は、変更が除外されていないすべての App に同期され、各 App の個別設定には影響しません。オフにすると各 App はそれぞれの個別設定を使用し、再びオンにすると前回のグローバル設定を引き継ぎます。",
-            @"전역 설정 사용 중 변경 사항은 제외되지 않은 모든 앱에 동기화되며 각 앱의 개별 설정에는 영향을 주지 않습니다. 끄면 각 앱이 저마다의 개별 설정을 사용하고, 다시 켜면 이전 전역 설정을 계속 사용합니다.");
-        if (!self.sharingHasProfile) {
-            NSString *intro = RTLCText(@"首次开启时，若尚无全局设置，将使用默认设置。",
-            @"When enabled for the first time without saved global settings, defaults will be used.",
-            @"首次開啟時，若尚無全域設定，將使用預設設定。",
-            @"初めてオンにしたとき、保存済みのグローバル設定がない場合は初期設定が使用されます。",
-            @"처음 켤 때 저장된 전역 설정이 없으면 기본 설정이 사용됩니다.");
-            base = [NSString stringWithFormat:@"%@%@%@", intro, RTLCText(@"",
-            @" ",
-            @"",
-            @"",
-            @" "), base];
+        if (!_s.sharingAvailable) return RTLCText(RTLC_S_FOOTER_GLOBAL_UNAVAIL);
+        NSString *base = RTLCText(RTLC_S_FOOTER_GLOBAL_BASE);
+        if (!_s.sharingHasProfile) {
+            base = [NSString stringWithFormat:@"%@%@%@", RTLCText(RTLC_S_FOOTER_GLOBAL_INTRO),
+                    RTLCText(RTLC_S_WORD_SPACE), base];
         }
-        if (!self.sharingEnabled) return base;
-        NSString *exclusion = RTLCText(@"开启「排除此 App」后，当前 App 使用独立设置，不影响其他 App；取消排除后会重新使用全局设置。",
-            @"Turning on \"Exclude This App\" lets this app use its own per-app settings without affecting other apps. Turning it off resumes using global settings.",
-            @"開啟「排除此 App」後，目前 App 使用獨立設定，不影響其他 App；取消排除後會重新使用全域設定。",
-            @"「この App を除外」をオンにすると、他の App に影響せずこの App のみ個別設定を使用します。オフにすると再びグローバル設定を使用します。",
-            @"‘이 앱 제외’를 켜면 다른 앱에 영향을 주지 않고 이 앱만 개별 설정을 사용합니다. 끄면 다시 전역 설정을 사용합니다.");
-        return [NSString stringWithFormat:@"%@\n\n%@", base, exclusion];
+        return _s.sharingEnabled
+            ? [NSString stringWithFormat:@"%@\n\n%@", base, RTLCText(RTLC_S_FOOTER_GLOBAL_EXCL)] : base;
     }
-    if (section == RTLCPartialResetSection) return RTLCText(@"仅恢复所选类别，不会关闭全局设置，也不影响截屏和录屏隐藏。若当前 App 正在使用全局设置，仅恢复全局设置中的该类别，不影响独立设置。",
-            @"Resets only the selected category without turning off global settings or affecting screenshot and recording hiding. If this app is using global settings, only that category in global settings is reset without affecting per-app settings.",
-            @"僅恢復所選類別，不會關閉全域設定，也不影響截圖和螢幕錄影隱藏。若目前 App 正在使用全域設定，僅恢復全域設定中的該類別，不影響獨立設定。",
-            @"選択したカテゴリのみリセットします。グローバル設定はオフにならず、スクリーンショット・画面収録での非表示にも影響しません。この App がグローバル設定を使用している場合は、グローバル設定の該当カテゴリのみリセットされ、個別設定には影響しません。",
-            @"선택한 항목만 초기화하며, 전역 설정을 끄거나 스크린샷 및 화면 기록 숨기기에 영향을 주지 않습니다. 이 앱이 전역 설정을 사용 중인 경우 전역 설정의 해당 항목만 초기화되며 개별 설정에는 영향을 주지 않습니다.");
-    if (section == RTLCFullResetSection) {
-        NSString *help = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
-            @"Resets all edge button settings and position for this app to defaults, disables global settings, and clears the exclusion list without affecting other apps' per-app settings.",
-            @"將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
-            @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
-            @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
-        return help;
-    }
+    if (section == RTLCPartialResetSection) return RTLCText(RTLC_S_FOOTER_PARTIAL_RESET);
+    if (section == RTLCFullResetSection) return RTLCText(RTLC_S_FOOTER_FULL_RESET);
     return nil;
 }
 - (void)refreshCaptureFooter {
-    for (NSUInteger index = 0; index < self.captureFooterLabels.count; ++index) {
-        UILabel *label = self.captureFooterLabels[index];
-        BOOL visible = index == (NSUInteger)self.captureStatus;
+    for (NSUInteger i = 0; i < _captureFooterLabels.count; ++i) {
+        UILabel *label = _captureFooterLabels[i];
+        BOOL visible = i == (NSUInteger)_s.captureStatus;
         label.alpha = visible ? 1 : 0;
         label.accessibilityElementsHidden = !visible;
     }
 }
 - (void)refreshBehaviorFooter {
-    NSUInteger selected = (self.islandAvoidance ? 2 : 0) + (self.idleRetraction ? 1 : 0);
-    for (NSUInteger i = 0; i < self.behaviorFooterLabels.count; ++i) {
-        self.behaviorFooterLabels[i].alpha = i == selected ? 1 : 0;
-        self.behaviorFooterLabels[i].accessibilityElementsHidden = i != selected;
+    NSUInteger selected = (_s.islandAvoidance ? 2 : 0) + (_s.idleRetraction ? 1 : 0);
+    for (NSUInteger i = 0; i < _behaviorFooterLabels.count; ++i) {
+        _behaviorFooterLabels[i].alpha = i == selected ? 1 : 0;
+        _behaviorFooterLabels[i].accessibilityElementsHidden = i != selected;
     }
 }
 - (NSArray<NSString *> *)footerMessagesForSection:(NSInteger)section {
     if (section == RTLCBehaviorSection) {
-        NSString *drag = RTLCText(@"按住侧键，轻震后即可拖动。",
-            @"Hold the edge button until you feel a light tap to drag.",
-            @"按住側鍵，輕震後即可拖動。",
-            @"エッジボタンを長押しし、軽く振動したらドラッグできます。",
-            @"엣지 버튼을 길게 눌러 가벼운 진동이 울리면 드래그할 수 있습니다.");
-        NSArray *landscape = @[
-            RTLCText(@"横屏避让已关闭，横屏时不会自动换边避让灵动岛。",
-            @"Dynamic Island avoidance is off. The button won't automatically switch sides in landscape.",
-            @"橫向避讓已關閉，橫向時不會自動換邊避讓動態島。",
-            @"横画面回避はオフです。横向き時に Dynamic Island を避けて自動で反対側へ移動しません。",
-            @"가로 화면 회피가 꺼져 있습니다. 가로 모드에서 Dynamic Island를 피해 자동으로 반대쪽으로 이동하지 않습니다."),
-            RTLCText(@"开启横屏避让后，横屏时会停靠到灵动岛对侧，切回竖屏恢复原位。",
-            @"With Dynamic Island avoidance on, the button docks on the opposite side in landscape and returns to its original position in portrait.",
-            @"開啟橫向避讓後，橫向時會停靠至動態島對側，切回直向恢復原位。",
-            @"横画面回避がオンの場合、横向き時は Dynamic Island の反対側に配置され、縦向きに戻ると元の位置に戻ります。",
-            @"가로 화면 회피를 켜면 가로 모드에서 Dynamic Island 반대쪽에 배치되며, 세로 모드로 돌아오면 원래 위치로 복귀합니다.")];
-        NSArray *idle = @[
-            RTLCText(@"闲置收起已关闭，侧键会保持完整显示。",
-            @"Idle retraction is off. The button stays fully visible.",
-            @"閒置收起已關閉，側鍵會保持完整顯示。",
-            @"待機時の収納はオフです。エッジボタンは常に全体が表示されます。",
-            @"대기 시 접기가 꺼져 있습니다. 엣지 버튼이 항상 전체 모습으로 표시됩니다."),
-            RTLCText(@"开启闲置收起后，侧键会在设定时间后按所选深度收起，触摸范围不变。",
-            @"With idle retraction on, the button retracts to the selected depth after the set delay while keeping the same touch area.",
-            @"開啟閒置收起後，側鍵會在設定時間後依所選深度收起，觸控範圍不變。",
-            @"待機時の収納がオンの場合、設定時間が経過すると選んだ深さで収納されます（タッチ範囲は変わりません）。",
-            @"대기 시 접기를 켜면 설정된 시간이 지난 뒤 선택한 깊이만큼 접히며, 터치 영역은 그대로 유지됩니다.")];
+        NSString *drag = RTLCText(RTLC_S_BEH_DRAG_HINT);
+        NSArray *landscape = @[RTLCText(RTLC_S_BEH_ISLAND_OFF), RTLCText(RTLC_S_BEH_ISLAND_ON)];
+        NSArray *idle = @[RTLCText(RTLC_S_BEH_IDLE_OFF), RTLCText(RTLC_S_BEH_IDLE_ON)];
         NSMutableArray *messages = [NSMutableArray arrayWithCapacity:4];
         for (NSString *rotation in landscape) for (NSString *retraction in idle)
             [messages addObject:[NSString stringWithFormat:@"%@ %@\n\n%@", drag, rotation, retraction]];
         return messages;
     }
-    if (section == RTLCEntrySection) return @[RTLCText(@"双击：在设定间隔内双击侧键即可打开设置；单击返回会在该间隔结束后触发。\n\n长按松手：按住侧键达到设定时长后，原地松手即可打开设置；拖动过侧键则不会触发。",
-            @"Double-Tap: Double-tap the edge button within the set interval to open Settings. Single-tap to return triggers after the interval ends.\n\nHold & Release: Hold the edge button for the set duration, then release in place to open Settings. Dragging cancels it.",
-            @"點兩下：在設定間隔內點兩下側鍵即可開啟設定；單點返回會在該間隔結束後觸發。\n\n長按放開：按住側鍵達到設定時長後，原地放開即可開啟設定；拖動過側鍵則不會觸發。",
-            @"ダブルタップ：設定した間隔内にエッジボタンをダブルタップすると設定が開きます。シングルタップでの戻る動作はその間隔の経過後に実行されます。\n\n長押しして離す：エッジボタンを設定時間まで長押しし、そのまま指を離すと設定が開きます。ドラッグした場合は開きません。",
-            @"두 번 탭: 설정된 간격 안에 엣지 버튼을 두 번 탭하면 설정이 열립니다. 한 번 탭해 돌아가는 동작은 해당 간격이 지난 뒤 실행됩니다.\n\n길게 누른 뒤 떼기: 엣지 버튼을 설정 시간만큼 길게 누른 뒤 제자리에서 손을 떼면 설정이 열립니다. 드래그한 경우에는 열리지 않습니다.")];
+    if (section == RTLCEntrySection) return @[RTLCText(RTLC_S_FOOTER_ENTRY)];
     if (section != RTLCCaptureSection) {
         NSString *value = [self footerTextForSection:section];
         return value ? @[value] : @[];
     }
-    return @[
-        RTLCText(@"默认关闭。开启后会尝试在截屏和录屏中隐藏侧键。",
-            @"Off by default. When enabled, tries to hide the edge button from screenshots and screen recordings.",
-            @"預設關閉。開啟後會嘗試在截圖和螢幕錄影中隱藏側鍵。",
-            @"初期設定ではオフです。オンにすると、スクリーンショットや画面収録からエッジボタンを隠すことを試みます。",
-            @"기본값은 꺼짐입니다. 켜면 스크린샷과 화면 기록에서 엣지 버튼을 숨기도록 시도합니다."),
-        RTLCText(@"当前环境不支持此实验功能，已恢复正常显示。",
-            @"This experimental feature isn't available in the current environment. Normal display has been restored.",
-            @"目前環境不支援此實驗功能，已恢復正常顯示。",
-            @"現在の環境ではこの実験的機能を利用できないため、通常表示に戻しました。",
-            @"현재 환경에서는 이 실험적 기능을 사용할 수 없어 일반 표시로 복원되었습니다."),
-        RTLCText(@"已开启隐藏，请实际截屏或录屏确认效果；若显示异常可随时关闭。",
-            @"Hiding is enabled. Take a screenshot or recording to verify, and turn it off if visuals look wrong.",
-            @"已開啟隱藏，請實際截圖或螢幕錄影確認效果；若顯示異常可隨時關閉。",
-            @"非表示が有効です。実際にスクリーンショットや画面収録で確認し、表示に異常があればオフにしてください。",
-            @"숨김이 켜져 있습니다. 직접 스크린샷이나 화면 기록으로 확인하고, 표시가 이상하면 끌 수 있습니다.")
-    ];
+    return @[RTLCText(RTLC_S_CAPTURE_OFF), RTLCText(RTLC_S_CAPTURE_UNAVAIL), RTLCText(RTLC_S_CAPTURE_READY)];
 }
 - (UIFont *)footerFont {
     return [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote compatibleWithTraitCollection:self.traitCollection];
 }
 - (UILayoutGuide *)titleGuideInView:(UIView *)view {
-    if ([view isKindOfClass:UIListContentView.class]) {
-        return ((UIListContentView *)view).textLayoutGuide;
-    }
+    if ([view isKindOfClass:UIListContentView.class]) return ((UIListContentView *)view).textLayoutGuide;
     for (UIView *child in view.subviews) {
         UILayoutGuide *guide = [self titleGuideInView:child];
         if (guide) return guide;
@@ -822,21 +836,20 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 - (UIEdgeInsets)footerTextInsetsForTableView:(UITableView *)tableView section:(NSInteger)section {
     UIEdgeInsets safe = tableView.safeAreaInsets;
     NSNumber *measured = nil;
-    if (fabs(self.footerAlignmentTableWidth - CGRectGetWidth(tableView.bounds)) < 0.5) {
-        measured = self.footerLeadingBySection[@(section)] ?: self.footerLeadingBySection.allValues.firstObject;
+    if (fabs(_s.footerAlignmentTableWidth - CGRectGetWidth(tableView.bounds)) < 0.5) {
+        measured = _footerLeadingBySection[@(section)] ?: _footerLeadingBySection.allValues.firstObject;
     }
     // Before the rows have been laid out, use the nominal inset for height measurement only.
     CGFloat inset = measured ? measured.doubleValue : 36;
-    return UIEdgeInsetsMake(RTLCFooterTopInset, safe.left + inset,
-                            RTLCFooterBottomInset, safe.right + inset);
+    return UIEdgeInsetsMake(RTLCFooterTopInset, safe.left + inset, RTLCFooterBottomInset, safe.right + inset);
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UITableView *table = self.tableView;
     CGFloat width = CGRectGetWidth(table.bounds);
-    if (!self.footerLeadingBySection || fabs(self.footerAlignmentTableWidth - width) >= 0.5) {
-        self.footerAlignmentTableWidth = width;
-        self.footerLeadingBySection = [NSMutableDictionary dictionary];
+    if (!_footerLeadingBySection || fabs(_s.footerAlignmentTableWidth - width) >= 0.5) {
+        _s.footerAlignmentTableWidth = width;
+        _footerLeadingBySection = [NSMutableDictionary dictionary];
     }
     BOOL rtl = table.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     UIEdgeInsets safe = table.safeAreaInsets;
@@ -851,7 +864,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         if (!guide.owningView || CGRectIsEmpty(guide.layoutFrame)) continue;
         CGRect title = [guide.owningView convertRect:guide.layoutFrame toView:table];
         CGFloat inset = rtl ? safeMaxX - CGRectGetMaxX(title) : CGRectGetMinX(title) - safeMinX;
-        if (inset >= 0 && inset < width / 3) self.footerLeadingBySection[@(path.section)] = @(inset);
+        if (inset >= 0 && inset < width / 3) _footerLeadingBySection[@(path.section)] = @(inset);
     }
     for (NSInteger section = 0; section < table.numberOfSections; ++section) {
         UIView *content = [table footerViewForSection:section].contentView;
@@ -874,8 +887,8 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     CGFloat textHeight = font.lineHeight;
     for (NSString *message in messages) {
         CGRect size = [message boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
-                                           options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                                        attributes:@{NSFontAttributeName: font} context:nil];
+                                            options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                         attributes:@{NSFontAttributeName: font} context:nil];
         textHeight = MAX(CGRectGetHeight(size), textHeight);
     }
     return ceil(textHeight) + insets.top + insets.bottom;
@@ -888,64 +901,45 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     footer.contentView.layoutMargins = UIEdgeInsetsMake(RTLCFooterTopInset, 0, RTLCFooterBottomInset, 0);
     UILayoutGuide *margins = footer.contentView.layoutMarginsGuide;
     NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:messages.count];
+    UIFont *font = [self footerFont];
     for (NSString *message in messages) {
         UILabel *label = [UILabel new];
-        label.translatesAutoresizingMaskIntoConstraints = NO;
         label.numberOfLines = 0;
-        label.font = [self footerFont];
+        label.font = font;
         label.adjustsFontForContentSizeCategory = YES;
         label.textColor = UIColor.secondaryLabelColor;
         label.text = message;
         label.isAccessibilityElement = YES;
         [footer.contentView addSubview:label];
-        [NSLayoutConstraint activateConstraints:@[
-            [label.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-            [label.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-            [label.topAnchor constraintEqualToAnchor:margins.topAnchor],
-            [label.bottomAnchor constraintLessThanOrEqualToAnchor:margins.bottomAnchor]
-        ]];
+        RTLCPin(label, margins, nil, 0, YES);
         [labels addObject:label];
     }
     // Keep the height of the longest status while showing just the current one.
     if (section == RTLCCaptureSection) {
-        self.captureFooterLabels = labels;
+        _captureFooterLabels = [labels copy];
         [self refreshCaptureFooter];
     } else if (section == RTLCBehaviorSection) {
-        self.behaviorFooterLabels = labels;
+        _behaviorFooterLabels = [labels copy];
         [self refreshBehaviorFooter];
     } else if (section == RTLCGlobalSection) {
-        self.globalFooterLabel = labels.firstObject;
+        _globalFooterLabel = labels.firstObject;
     }
     return footer;
 }
 - (void)updateCaptureStatus:(RTLCCaptureStatus)status {
-    if (self.captureStatus == status) return;
-    self.captureStatus = status;
-    [UIView performWithoutAnimation:^{ [self refreshCaptureFooter]; }];
+    if (_s.captureStatus == status) return;
+    _s.captureStatus = status;
+    BOOL was = RTLCBeginNoAnim();
+    [self refreshCaptureFooter];
+    RTLCEndNoAnim(was);
 }
-- (void)commitSettings {
-    if (self.onChange) self.onChange(self.idleRetraction, self.islandAvoidance, self.captureRequested,
-                                     self.sizePercent, self.activePercent, self.idlePercent, self.previewIdle);
-}
+- (void)commitSettings { [_overlay panelDidUpdateSettings:self]; }
 - (NSString *)appearanceName:(NSInteger)row {
-    if (row == 0) return RTLCText(@"侧键大小",
-            @"Button Size",
-            @"側鍵大小",
-            @"ボタンサイズ",
-            @"버튼 크기");
-    if (row == 1) return RTLCText(@"活跃不透明度",
-            @"Active Opacity",
-            @"活躍不透明度",
-            @"アクティブ時の不透明度",
-            @"활성 불투명도");
-    return RTLCText(@"静止不透明度",
-            @"Idle Opacity",
-            @"靜止不透明度",
-            @"静止時の不透明度",
-            @"대기 불투명도");
+    static const uint8_t ids[3] = { RTLC_S_APP_SIZE, RTLC_S_APP_ACTIVE, RTLC_S_APP_IDLE };
+    return RTLCText(ids[row == 0 ? 0 : row == 1 ? 1 : 2]);
 }
 - (NSInteger)appearancePercent:(NSInteger)row {
-    return row == 0 ? self.sizePercent : row == 1 ? self.activePercent : RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
+    return row == 0 ? _s.sizePercent : row == 1 ? _s.activePercent : RTLCEffectiveIdle((int)_s.activePercent, (int)_s.idlePercent);
 }
 - (void)configureIdleRange:(UISlider *)slider activePercent:(float)activePercent {
     if (!slider) return;
@@ -965,10 +959,9 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     const NSInteger value = [self appearancePercent:row];
     UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
     UIButton *number = (UIButton *)[self.tableView viewWithTag:200 + row];
-    if (row == 2 && !self.followingActiveSlider) [self configureIdleRange:slider activePercent:self.activePercent];
+    if (row == 2 && !_s.followingActiveSlider) [self configureIdleRange:slider activePercent:_s.activePercent];
     float display = RTLCAppearanceSliderFraction(row, value);
-    if (sync && slider && fabsf(slider.value - display) > 0.0001f)
-        [slider setValue:display animated:NO];
+    if (sync && slider && fabsf(slider.value - display) > 0.0001f) [slider setValue:display animated:NO];
     NSString *formatted = RTLCPercent((int)value);
     if (![slider.accessibilityValue isEqualToString:formatted]) slider.accessibilityValue = formatted;
     if (number && ![number.configuration.attributedTitle.string isEqualToString:formatted]) {
@@ -979,121 +972,116 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     }
 }
 - (void)setAppearanceRow:(NSInteger)row percent:(double)raw settle:(BOOL)settle {
-    NSInteger lower = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin, upper = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
+    NSInteger lower = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
+    NSInteger upper = row == 0 ? RTLCFineSizeMax : row == 2 ? _s.activePercent : RTLCFineOpacityMax;
     NSInteger value = RTLCFinePercent(raw, (int)lower, (int)upper);
-    self.previewIdle = row == 2;
-    NSInteger prior = [self appearancePercent:row], priorIdle = self.idlePercent;
-    if (row == 0) self.sizePercent = value;
-    else if (row == 1) self.activePercent = value;
-    else self.idlePercent = value;
+    _s.previewIdle = row == 2;
+    NSInteger prior = [self appearancePercent:row], priorIdle = _s.idlePercent;
+    if (row == 0) _s.sizePercent = value;
+    else if (row == 1) _s.activePercent = value;
+    else _s.idlePercent = value;
     [self updateAppearanceControls:row synchronizeSlider:settle];
-    if (row == 1 && prior != self.activePercent) [self updateAppearanceControls:2 synchronizeSlider:!self.followingActiveSlider];
-    if (prior != [self appearancePercent:row] || priorIdle != self.idlePercent || settle) [self commitSettings];
+    if (row == 1 && prior != _s.activePercent) [self updateAppearanceControls:2 synchronizeSlider:!_s.followingActiveSlider];
+    if (prior != [self appearancePercent:row] || priorIdle != _s.idlePercent || settle) [self commitSettings];
 }
 - (void)applySlider:(UISlider *)slider settle:(BOOL)settle {
     NSInteger row = slider.tag - 100;
     double raw = RTLCAppearanceSliderPercent(row, slider.value);
-    if (row == 2 && RTLCFinePercent(raw, RTLCFineOpacityMin, (int)self.activePercent) == [self appearancePercent:2]) {
+    if (row == 2 && RTLCFinePercent(raw, RTLCFineOpacityMin, (int)_s.activePercent) == [self appearancePercent:2]) {
         // Touching an already capped knob must not overwrite the stored preference.
-        if (settle || raw > self.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
+        if (settle || raw > _s.activePercent + 0.001) [self updateAppearanceControls:2 synchronizeSlider:YES];
         return;
     }
     [self setAppearanceRow:row percent:raw settle:settle];
 }
 - (void)previewLinkedIdleThumb:(float)activePercent {
-    self.activeThumbPercent = activePercent;
-    if (self.idlePreviewQueued) return;
-    self.idlePreviewQueued = YES;
+    _s.activeThumbPercent = activePercent;
+    if (_s.idlePreviewQueued) return;
+    _s.idlePreviewQueued = YES;
     __weak RTLCSettingsController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         RTLCSettingsController *panel = weakSelf;
-        panel.idlePreviewQueued = NO;
-        if (!panel.followingActiveSlider) return;
+        if (!panel) return;
+        panel->_s.idlePreviewQueued = NO;
+        if (!panel->_s.followingActiveSlider) return;
         UISlider *idle = (UISlider *)[panel.tableView viewWithTag:102];
         if (!idle) return;
-        float cap = panel.activeThumbPercent;
-        float position = RTLCIdleFraction(fmin(cap, panel.idlePercent));
-        [UIView performWithoutAnimation:^{
-            [panel configureIdleRange:idle activePercent:cap];
-            if (fabsf(idle.value - position) > 0.0001f) [idle setValue:position animated:NO];
-        }];
+        float cap = panel->_s.activeThumbPercent;
+        float position = RTLCIdleFraction(fmin(cap, panel->_s.idlePercent));
+        BOOL was = RTLCBeginNoAnim();
+        [panel configureIdleRange:idle activePercent:cap];
+        if (fabsf(idle.value - position) > 0.0001f) [idle setValue:position animated:NO];
+        RTLCEndNoAnim(was);
     });
 }
 - (void)dragAppearance:(RTLCSettingsSlider *)slider {
-    if (slider.ignoresTrackingUntilNewTouch) return;
+    if (slider->_ignoresTracking) return;
     if (@available(iOS 26.0, *)) {
         if (slider.isTracking) {
             double raw = RTLCAppearanceSliderPercent(slider.tag - 100, slider.value);
-            double limit = slider.tag == 102 ? self.activePercent : RTLCFineOpacityMax;
-            if (slider.tag == 102) raw = fmin(raw, limit);
-            RTLCSliderTickFeedback tick = slider.tickFeedback;
-            BOOL crossed = RTLCSliderTickCrossed(&tick, raw);
-            slider.tickFeedback = tick;
-            if (crossed) {
-                [self.sliderFeedback selectionChanged];
-                [self.sliderFeedback prepare];
+            if (slider.tag == 102) raw = fmin(raw, _s.activePercent);
+            if (RTLCSliderTickCrossed(&slider->_tickFeedback, raw)) {
+                [_sliderFeedback selectionChanged];
+                [_sliderFeedback prepare];
             }
         }
     }
-    if (slider.tag == 101 && self.followingActiveSlider)
+    if (slider.tag == 101 && _s.followingActiveSlider)
         [self previewLinkedIdleThumb:(float)RTLCAppearanceSliderPercent(1, slider.value)];
     [self applySlider:slider settle:NO];
 }
 - (void)finishAppearance:(RTLCSettingsSlider *)slider {
-    self.appearanceTracking = NO;
+    _s.appearanceTracking = NO;
     BOOL needsCommit = YES;
-    if (!slider.ignoresTrackingUntilNewTouch) {
-        if (slider.tag == 101) self.followingActiveSlider = NO;
+    if (!slider->_ignoresTracking) {
+        if (slider.tag == 101) _s.followingActiveSlider = NO;
         // The capped idle knob's early return does not call commitSettings.
         needsCommit = slider.tag == 102 &&
-            RTLCFinePercent(RTLCIdlePercentFromFraction(slider.value), RTLCFineOpacityMin, (int)self.activePercent) == [self appearancePercent:2];
+            RTLCFinePercent(RTLCIdlePercentFromFraction(slider.value), RTLCFineOpacityMin, (int)_s.activePercent) == [self appearancePercent:2];
         [self applySlider:slider settle:YES];
         if (slider.tag == 101) [self updateAppearanceControls:2 synchronizeSlider:YES];
     }
     if (needsCommit) [self commitSettings];
 }
 - (void)cancelAppearance:(UISlider *)slider {
-    self.appearanceTracking = NO;
+    _s.appearanceTracking = NO;
     if (slider.tag == 101) {
-        self.followingActiveSlider = NO;
+        _s.followingActiveSlider = NO;
         [self updateAppearanceControls:2 synchronizeSlider:YES];
     }
     [self commitSettings];
 }
 - (void)startAppearance:(RTLCSettingsSlider *)slider {
-    self.appearanceTracking = YES;
+    _s.appearanceTracking = YES;
     [self.view endEditing:YES];
     if (@available(iOS 26.0, *)) {
         double raw = RTLCAppearanceSliderPercent(slider.tag - 100, slider.value);
-        if (slider.tag == 102) raw = fmin(self.activePercent, raw);
-        slider.tickFeedback = (RTLCSliderTickFeedback){raw, 0};
-        if (!self.sliderFeedback) self.sliderFeedback = [UISelectionFeedbackGenerator new];
-        [self.sliderFeedback prepare];
+        if (slider.tag == 102) raw = fmin(_s.activePercent, raw);
+        slider->_tickFeedback = (RTLCSliderTickFeedback){raw, 0};
+        if (!_sliderFeedback) _sliderFeedback = [UISelectionFeedbackGenerator new];
+        [_sliderFeedback prepare];
     }
-    self.followingActiveSlider = slider.tag == 101;
-    self.previewIdle = slider.tag == 102;
+    _s.followingActiveSlider = slider.tag == 101;
+    _s.previewIdle = slider.tag == 102;
     [self commitSettings];
 }
 - (void)enterAppearance:(UIButton *)button {
     NSInteger row = button.tag - 200, lo = row == 0 ? RTLCFineSizeMin : RTLCFineOpacityMin;
-    NSInteger hi = row == 0 ? RTLCFineSizeMax : row == 2 ? self.activePercent : RTLCFineOpacityMax;
-    NSString *message = [NSString stringWithFormat:RTLCText(@"请输入 %ld–%ld 之间的整数百分比。",
-            @"Enter a whole percentage between %ld and %ld.",
-            @"請輸入 %ld–%ld 之間的整數百分比。",
-            @"%ld〜%ld の整数（%%）を入力してください。",
-            @"%ld–%ld 사이의 정수 퍼센트를 입력하세요."),
-                                                    (long)lo, (long)hi];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self appearanceName:row]
-                                      message:message preferredStyle:UIAlertControllerStyleAlert];
+    NSInteger hi = row == 0 ? RTLCFineSizeMax : row == 2 ? _s.activePercent : RTLCFineOpacityMax;
+    NSString *name = [self appearanceName:row];
+    NSString *message = [NSString stringWithFormat:RTLCText(RTLC_S_ENTER_PCT_MSG), (long)lo, (long)hi];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:name
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    NSInteger current = [self appearancePercent:row];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.keyboardType = UIKeyboardTypeNumberPad;
-        field.text = [NSString stringWithFormat:@"%ld", (long)[self appearancePercent:row]];
-        field.accessibilityLabel = [self appearanceName:row];
+        field.text = [NSString stringWithFormat:@"%ld", (long)current];
+        field.accessibilityLabel = name;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(RTLC_S_CANCEL) style:UIAlertActionStyleCancel handler:nil]];
     __weak RTLCSettingsController *weakSelf = self;
     __weak UIAlertController *weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"应用", @"Apply", @"套用", @"適用", @"적용") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(RTLC_S_APPLY) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSString *entry = weakAlert.textFields.firstObject.text;
         if (!entry.length) return;
         NSScanner *scanner = [NSScanner scannerWithString:entry];
@@ -1121,10 +1109,11 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         track.allowsTickValuesOnly = NO;
         slider.trackConfiguration = track;
     }
-    if (row == 2) [self configureIdleRange:slider activePercent:self.activePercent];
-    slider.value = RTLCAppearanceSliderFraction(row, [self appearancePercent:row]);
+    if (row == 2) [self configureIdleRange:slider activePercent:_s.activePercent];
+    NSInteger pct = [self appearancePercent:row];
+    slider.value = RTLCAppearanceSliderFraction(row, pct);
     slider.accessibilityLabel = [self appearanceName:row];
-    slider.accessibilityValue = RTLCPercent((int)[self appearancePercent:row]);
+    slider.accessibilityValue = RTLCPercent((int)pct);
     [slider addTarget:self action:@selector(startAppearance:) forControlEvents:UIControlEventTouchDown];
     [slider addTarget:self action:@selector(dragAppearance:) forControlEvents:UIControlEventValueChanged];
     [slider addTarget:self action:@selector(finishAppearance:)
@@ -1143,7 +1132,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if (index == NSNotFound) return;
     // UIKit can keep drawing the old thumb while the original touch is down.
     // Retire only that slider, leaving every row, number, and scroll position intact.
-    slider.ignoresTrackingUntilNewTouch = YES;
+    slider->_ignoresTracking = YES;
     [slider removeTarget:self action:NULL forControlEvents:UIControlEventAllEvents];
     [stack removeArrangedSubview:slider];
     [slider removeFromSuperview];
@@ -1160,21 +1149,16 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     label.numberOfLines = 0;
     label.text = name;
 
-    UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    config.baseForegroundColor = UIColor.secondaryLabelColor;
-    config.baseBackgroundColor = UIColor.tertiaryLabelColor;
-    config.attributedTitle = RTLCPercentTitle(value);
+    UIButtonConfiguration *config = RTLCPillConfig(UIColor.secondaryLabelColor, RTLCPercentTitle(value));
     config.titleLineBreakMode = NSLineBreakByClipping;
     config.image = [UIImage systemImageNamed:@"pencil"
                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10
                                                               weight:UIImageSymbolWeightSemibold]];
     config.imagePlacement = NSDirectionalRectEdgeTrailing;
     config.imagePadding = 5;
-    config.contentInsets = RTLCPillInsets();
     UIButton *number = [UIButton buttonWithConfiguration:config primaryAction:nil];
     number.tag = 200 + row;
-    number.accessibilityLabel = [NSString stringWithFormat:RTLCText(@"编辑%@百分比", @"Edit %@ percentage", @"編輯%@百分比", @"「%@」のパーセント値を編集", @"‘%@’ 백분율 편집"), name];
+    number.accessibilityLabel = [NSString stringWithFormat:RTLCText(RTLC_S_EDIT_PCT_A11Y), name];
     number.accessibilityValue = value;
     [number addTarget:self action:@selector(enterAppearance:) forControlEvents:UIControlEventTouchUpInside];
     [number setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -1183,138 +1167,129 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     widest.attributedTitle = RTLCPercentTitle(RTLCPercent(RTLCFineSizeMax));
     UIButton *sizing = [UIButton buttonWithConfiguration:widest primaryAction:nil];
     CGFloat width = MAX(94, ceil(sizing.intrinsicContentSize.width));
-    [[number.widthAnchor constraintEqualToConstant:width] setActive:YES];
-    [[number.heightAnchor constraintGreaterThanOrEqualToConstant:36] setActive:YES];
-
-    RTLCSettingsSlider *slider = [self makeAppearanceSlider:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [number.widthAnchor constraintEqualToConstant:width],
+        [number.heightAnchor constraintGreaterThanOrEqualToConstant:36]
+    ]];
 
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[label, number]];
     header.alignment = UIStackViewAlignmentCenter;
     header.spacing = 8;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, slider]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, [self makeAppearanceSlider:row]]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 6;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
     [cell.contentView addSubview:stack];
-    UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
-        [stack.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:margins.topAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor]
-    ]];
+    RTLCPin(stack, cell.contentView.layoutMarginsGuide, nil, 0, NO);
     return cell;
 }
-- (void)selectSettingsGesture:(BOOL)doubleTap button:(UIButton *)button {
-    if (self.doubleTapSettings == doubleTap) return;
-    self.doubleTapSettings = doubleTap;
-    if (self.onSettingsGestureChange) self.onSettingsGestureChange(doubleTap);
-    [self updateSettingsGestureButton:button];
-    [self refreshTimingRows];
+- (NSString *)titleForDepth:(NSInteger)depth {
+    static const uint8_t ids[3] = { RTLC_S_DEPTH_SHALLOW, RTLC_S_DEPTH_STANDARD, RTLC_S_DEPTH_DEEP };
+    return RTLCText(ids[depth == 0 ? 0 : depth == 2 ? 2 : 1]);
 }
-- (void)updateSettingsGestureButton:(UIButton *)button {
+- (void)selectChoice:(NSInteger)choice isDepth:(BOOL)isDepth button:(UIButton *)button {
+    if (isDepth) {
+        if (choice == _s.idleDepth) return;
+        _s.idleDepth = choice;
+        [_overlay panelDidChangeIdleDepth:choice];
+    } else {
+        BOOL doubleTap = choice != 0;
+        if (_s.doubleTapSettings == doubleTap) return;
+        _s.doubleTapSettings = doubleTap;
+        [_overlay panelDidChangeSettingsGesture:doubleTap];
+        [self refreshTimingRows];
+    }
+    [self updateChoiceButton:button isDepth:isDepth];
+}
+- (void)updateChoiceButton:(UIButton *)button isDepth:(BOOL)isDepth {
     if (!button) return;
+    NSInteger count = isDepth ? 3 : 2;
+    NSMutableArray<UIAction *> *actions = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
     __weak RTLCSettingsController *weakSelf = self;
     __weak UIButton *weakButton = button;
-    UIAction *(^option)(BOOL) = ^UIAction *(BOOL doubleTap) {
-        UIAction *item = [UIAction actionWithTitle:RTLCSettingsGestureTitle(doubleTap) image:nil identifier:nil
+    for (NSInteger i = 0; i < count; ++i) {
+        NSInteger val = isDepth ? i : (i == 0 ? 1 : 0);
+        NSString *title = isDepth ? [self titleForDepth:i] : RTLCSettingsGestureTitle(val != 0);
+        UIAction *item = [UIAction actionWithTitle:title image:nil identifier:nil
             handler:^(__kindof UIAction *action) {
-                RTLCSettingsController *panel = weakSelf;
-                [panel selectSettingsGesture:doubleTap button:weakButton];
+                [weakSelf selectChoice:val isDepth:isDepth button:weakButton];
             }];
-        item.state = self.doubleTapSettings == doubleTap ? UIMenuElementStateOn : UIMenuElementStateOff;
-        return item;
-    };
-    button.menu = RTLCNeedsLegacyChoiceList() ? nil : [UIMenu menuWithTitle:@"" children:@[option(YES), option(NO)]];
-    NSString *value = RTLCSettingsGestureTitle(self.doubleTapSettings);
-    UIButtonConfiguration *configuration = button.configuration;
-    configuration.title = value;
-    configuration.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    button.configuration = configuration;
+        item.state = (isDepth ? (_s.idleDepth == i) : (_s.doubleTapSettings == (val != 0)))
+            ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:item];
+    }
+    button.menu = RTLCNeedsLegacyChoiceList() ? nil : [UIMenu menuWithTitle:@"" children:actions];
+    NSString *value = isDepth ? [self titleForDepth:_s.idleDepth] : RTLCSettingsGestureTitle(_s.doubleTapSettings);
+    UIButtonConfiguration *style = button.configuration;
+    style.title = value;
+    style.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    button.configuration = style;
     button.accessibilityValue = value;
-
 }
-
 - (NSInteger)valueForTimingKind:(RTLCTimingKind)kind {
-    return kind == RTLCTimingIdle ? self.idleDelay : kind == RTLCTimingHold ? self.settingsHold : kind == RTLCTimingDrag ? self.dragHold : self.settingsDouble;
+    return kind == RTLCTimingIdle ? _s.idleDelay : kind == RTLCTimingHold ? _s.settingsHold
+         : kind == RTLCTimingDrag ? _s.dragHold : _s.settingsDouble;
+}
+- (void)applyTimingKind:(RTLCTimingKind)kind value:(NSInteger)value {
+    if (value == [self valueForTimingKind:kind]) return;
+    if (kind == RTLCTimingIdle) _s.idleDelay = value;
+    else if (kind == RTLCTimingDrag) _s.dragHold = value;
+    else if (kind == RTLCTimingHold) _s.settingsHold = value;
+    else _s.settingsDouble = value;
+    [_overlay panelDidChangeTiming:kind value:value];
+    [self refreshTimingRows];
 }
 - (void)configureTimingCell:(UITableViewCell *)cell kind:(RTLCTimingKind)kind {
-    if (![cell isKindOfClass:RTLCTimingCell.class]) return;
-    RTLCTimingCell *timing = (RTLCTimingCell *)cell;
-    timing.timingLabel.text = RTLCTimingTitle(kind);
-    UIButton *chip = timing.valueButton;
+    UIView *rowView = [cell.contentView viewWithTag:RTLCTimingRowTag];
+    if (![rowView isKindOfClass:UIStackView.class]) return;
+    NSArray<UIView *> *parts = ((UIStackView *)rowView).arrangedSubviews;
+    if (parts.count < 2 || ![parts[1] isKindOfClass:UIStackView.class]) return;
+    UILabel *label = (UILabel *)parts[0];
+    UIButton *chip = (UIButton *)((UIStackView *)parts[1]).arrangedSubviews.firstObject;
+    if (!chip) return;
+    label.text = RTLCTimingTitle(kind);
     NSInteger value = [self valueForTimingKind:kind];
     UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
                     scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular]];
     // Keep the original gray numeric capsule; the picker still uses
     // the system's source-item presentation on modern iOS.
-    UIButtonConfiguration *style = [UIButtonConfiguration tintedButtonConfiguration];
-    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    style.baseForegroundColor = UIColor.labelColor;
-    style.baseBackgroundColor = UIColor.tertiaryLabelColor;
-    style.contentInsets = RTLCPillInsets();
-    style.attributedTitle = [[NSAttributedString alloc] initWithString:RTLCTimingDigits(value)
-                                                          attributes:@{NSFontAttributeName: font}];
-    chip.configuration = style;
+    chip.configuration = RTLCPillConfig(UIColor.labelColor,
+        [[NSAttributedString alloc] initWithString:RTLCTimingDigits(value) attributes:@{NSFontAttributeName: font}]);
     chip.tag = kind;
-    chip.accessibilityLabel = timing.timingLabel.text;
+    chip.accessibilityLabel = label.text;
     chip.accessibilityValue = RTLCTimingValue(value);
     [cell setNeedsLayout];
 }
 - (void)refreshTimingRows {
     [self configureTimingCell:[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:RTLCBehaviorSection]] kind:RTLCTimingDrag];
-    if (self.idleRetraction)
+    if (_s.idleRetraction)
         [self configureTimingCell:[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:RTLCBehaviorSection]] kind:RTLCTimingIdle];
-    NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:RTLCEntrySection];
-    [self configureTimingCell:[self.tableView cellForRowAtIndexPath:path] kind:self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold];
+    [self configureTimingCell:[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:RTLCEntrySection]]
+                         kind:_s.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold];
 }
 - (NSIndexPath *)syncRowPath {
-    if (!self.sharingAvailable) return nil;
-    return [NSIndexPath indexPathForRow:self.sharingEnabled ? 2 : 1 inSection:RTLCGlobalSection];
+    return _s.sharingAvailable ? [NSIndexPath indexPathForRow:_s.sharingEnabled ? 2 : 1 inSection:RTLCGlobalSection] : nil;
 }
-- (BOOL)usesGlobalSettings {
-    return self.sharingEnabled && !self.sharingExcluded;
-}
+- (BOOL)usesGlobalSettings { return _s.sharingEnabled && !_s.sharingExcluded; }
 - (NSString *)syncTitleForGlobal:(BOOL)usingGlobal {
-    return usingGlobal ? RTLCText(@"同步到此 App 独立设置",
-        @"Sync to This App's Settings", @"同步至此 App 獨立設定", @"この App の個別設定に同期", @"이 앱의 개별 설정에 동기화")
-        : RTLCText(@"同步到全局设置",
-        @"Sync to Global Settings", @"同步至全域設定", @"グローバル設定に同期", @"전역 설정에 동기화");
+    return RTLCText(usingGlobal ? RTLC_S_SYNC_TO_LOCAL : RTLC_S_SYNC_TO_GLOBAL);
 }
 - (void)confirmProfileSync {
-    if (!self.sharingAvailable || self.presentedViewController) return;
+    if (!_s.sharingAvailable || self.presentedViewController) return;
     BOOL usingGlobal = [self usesGlobalSettings];
-    NSString *message = usingGlobal
-        ? RTLCText(@"用全局设置覆盖当前 App 的独立设置，不影响其他 App。",
-            @"Overwrite this app's per-app settings with the global settings. Other apps won't be affected.",
-            @"用全域設定覆蓋目前 App 的獨立設定，不影響其他 App。",
-            @"グローバル設定でこの App の個別設定を上書きします。他の App には影響しません。",
-            @"전역 설정으로 이 앱의 개별 설정을 덮어씁니다. 다른 앱에는 영향을 주지 않습니다.")
-        : RTLCText(@"用当前 App 的设置覆盖全局设置，不影响其他 App 的独立设置。",
-            @"Overwrite the global settings with this app's settings. Other apps' per-app settings won't be affected.",
-            @"用目前 App 的設定覆蓋全域設定，不影響其他 App 的獨立設定。",
-            @"この App の設定でグローバル設定を上書きします。他の App の個別設定には影響しません。",
-            @"이 앱의 설정으로 전역 설정을 덮어씁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[self syncTitleForGlobal:usingGlobal]
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소")
-        style:UIAlertActionStyleCancel handler:nil]];
+        message:RTLCText(usingGlobal ? RTLC_S_SYNC_TO_LOCAL_MSG : RTLC_S_SYNC_TO_GLOBAL_MSG)
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(RTLC_S_CANCEL) style:UIAlertActionStyleCancel handler:nil]];
     __weak RTLCSettingsController *weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"确认覆盖", @"Overwrite", @"確認覆蓋", @"上書き", @"덮어쓰기")
-        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(RTLC_S_OVERWRITE) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         RTLCSettingsController *panel = weakSelf;
-        if (!panel) return;
-        if (panel.onSync && panel.onSync(usingGlobal)) return;
-        UIAlertController *failure = [UIAlertController alertControllerWithTitle:RTLCText(@"未能同步", @"Couldn't Sync", @"無法同步", @"同期できませんでした", @"동기화할 수 없음")
-            message:RTLCText(@"暂时无法同步设置，原有设置未改动。", @"Unable to sync settings right now. Existing settings were not changed.", @"暫時無法同步設定，原有設定未變動。", @"現在設定を同期できません。元の設定は変更されていません。", @"지금은 설정을 동기화할 수 없습니다. 기존 설정은 변경되지 않았습니다.")
-            preferredStyle:UIAlertControllerStyleAlert];
-        [failure addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
-        [panel presentViewController:failure animated:YES completion:nil];
+        if (!panel || [panel->_overlay panel:panel didSyncUsingGlobal:usingGlobal]) return;
+        RTLCShowOKAlert(panel, RTLC_S_SYNC_FAIL_TITLE, RTLC_S_SYNC_FAIL_MSG);
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)path {
-    return [path isEqual:[self syncRowPath]] && self.sharingAvailable ? path : nil;
+    return [path isEqual:[self syncRowPath]] && _s.sharingAvailable ? path : nil;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
@@ -1324,19 +1299,9 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if (!chip.window || self.presentedViewController) return;
     RTLCTimingKind kind = (RTLCTimingKind)chip.tag;
     RTLCTimingPicker *chooser = [RTLCTimingPicker new];
-    chooser.kind = kind;
-    chooser.initialValue = [self valueForTimingKind:kind];
-    __weak RTLCSettingsController *weakPanel = self;
-    chooser.onValueChange = ^(NSInteger value) {
-        RTLCSettingsController *panel = weakPanel;
-        if (!panel || value == [panel valueForTimingKind:kind]) return;
-        if (kind == RTLCTimingIdle) panel.idleDelay = value;
-        else if (kind == RTLCTimingDrag) panel.dragHold = value;
-        else if (kind == RTLCTimingHold) panel.settingsHold = value;
-        else panel.settingsDouble = value;
-        if (panel.onTimingChange) panel.onTimingChange(kind, value);
-        [panel refreshTimingRows];
-    };
+    chooser->_kind = kind;
+    chooser->_initialValue = [self valueForTimingKind:kind];
+    chooser->_panel = self;
     UIFont *wheelFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2]
                          scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightRegular]
                          compatibleWithTraitCollection:self.traitCollection];
@@ -1346,144 +1311,62 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         NSString *digits = kind == RTLCTimingIdle ? RTLCTimingCompactDigits(value) : RTLCTimingDigits(value);
         width = MAX(width, [digits sizeWithAttributes:attributes].width);
     }
-    chooser.preferredContentSize = CGSizeMake(MAX(88, ceil(width) + 60), 184);
-    chooser.modalPresentationStyle = UIModalPresentationPopover;
-    UIPopoverPresentationController *popover = chooser.popoverPresentationController;
-    popover.delegate = chooser;
-    BOOL useSourceItem = NO;
-    if (@available(iOS 26.0, *)) {
-        if (RTLCUsesModernDesign()) {
-            // Anchor to the actual button item so UIKit can run its native
-            // source-to-popover transition rather than a rect-anchored fade.
-            popover.sourceItem = chip;
-            useSourceItem = YES;
-        }
-    }
-    if (!useSourceItem) {
-        popover.sourceView = chip;
-        popover.sourceRect = chip.bounds;
-    }
-    popover.permittedArrowDirections = (UIPopoverArrowDirection)0;
-    [self presentViewController:chooser animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
-}
-- (NSString *)titleForDepth:(NSInteger)depth {
-    if (depth == 0) return RTLCText(@"浅",
-            @"Shallow",
-            @"淺",
-            @"浅い",
-            @"얕게");
-    if (depth == 2) return RTLCText(@"深",
-            @"Deep",
-            @"深",
-            @"深い",
-            @"깊게");
-    return RTLCText(@"标准",
-            @"Standard",
-            @"標準",
-            @"標準",
-            @"표준");
-}
-- (void)selectDepth:(NSInteger)depth button:(UIButton *)button {
-    if (depth == self.idleDepth) return;
-    self.idleDepth = depth;
-    if (self.onDepthChange) self.onDepthChange(depth);
-    [self updateDepthButton:button];
-}
-- (void)updateDepthButton:(UIButton *)button {
-    if (!button) return;
-    NSMutableArray *actions = [NSMutableArray arrayWithCapacity:3];
-    __weak RTLCSettingsController *weakSelf = self;
-    __weak UIButton *weakButton = button;
-    for (NSInteger depth = 0; depth < 3; ++depth) {
-        UIAction *item = [UIAction actionWithTitle:[self titleForDepth:depth] image:nil identifier:nil
-            handler:^(__kindof UIAction *action) {
-                RTLCSettingsController *panel = weakSelf;
-                [panel selectDepth:depth button:weakButton];
-            }];
-        item.state = self.idleDepth == depth ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [actions addObject:item];
-    }
-    button.menu = RTLCNeedsLegacyChoiceList() ? nil : [UIMenu menuWithTitle:@"" children:actions];
-    UIButtonConfiguration *style = button.configuration;
-    style.title = [self titleForDepth:self.idleDepth];
-    style.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    button.configuration = style;
-    button.accessibilityValue = style.title;
+    RTLCPresentPopover(self, chooser, chip, CGSizeMake(MAX(88, ceil(width) + 60), 184), YES);
 }
 - (void)showLegacyChoice:(UIButton *)button {
     if (!RTLCNeedsLegacyChoiceList() || self.presentedViewController || self.navigationController.topViewController != self) return;
     BOOL depth = button.tag == RTLCDepthChoiceTag;
     RTLCLegacyChoiceController *chooser = [[RTLCLegacyChoiceController alloc] initWithStyle:UITableViewStylePlain];
     chooser.title = button.accessibilityLabel;
-    chooser.choices = depth ? @[[self titleForDepth:0], [self titleForDepth:1], [self titleForDepth:2]]
-                            : @[RTLCSettingsGestureTitle(YES), RTLCSettingsGestureTitle(NO)];
-    chooser.selectedRow = depth ? self.idleDepth : (self.doubleTapSettings ? 0 : 1);
-    __weak RTLCSettingsController *weakSelf = self;
-    __weak UIButton *weakButton = button;
-    chooser.onChoice = ^(NSInteger row) {
-        RTLCSettingsController *panel = weakSelf;
-        if (depth) [panel selectDepth:row button:weakButton];
-        else [panel selectSettingsGesture:row == 0 button:weakButton];
-    };
+    chooser->_choices = depth ? @[[self titleForDepth:0], [self titleForDepth:1], [self titleForDepth:2]]
+                              : @[RTLCSettingsGestureTitle(YES), RTLCSettingsGestureTitle(NO)];
+    chooser->_selectedRow = depth ? _s.idleDepth : (_s.doubleTapSettings ? 0 : 1);
+    chooser->_isDepth = depth;
+    chooser->_panel = self;
+    chooser->_sourceButton = button;
     UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
+    NSDictionary *attrs = @{NSFontAttributeName: font};
     CGFloat widest = 0;
-    for (NSString *choice in chooser.choices) widest = MAX(widest, [choice sizeWithAttributes:@{NSFontAttributeName:font}].width);
+    for (NSString *choice in chooser->_choices) widest = MAX(widest, [choice sizeWithAttributes:attrs].width);
     CGFloat available = CGRectGetWidth(self.view.bounds) - self.view.safeAreaInsets.left - self.view.safeAreaInsets.right;
     CGFloat width = MIN(MAX(128, ceil(widest) + 64), MAX(128, available - 24));
     CGFloat height = 0;
-    NSMutableArray<NSNumber *> *rowHeights = [NSMutableArray arrayWithCapacity:chooser.choices.count];
-    for (NSString *choice in chooser.choices) {
-        CGRect size = [choice boundingRectWithSize:CGSizeMake(MAX(64, width - 64), CGFLOAT_MAX)
-            options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:font} context:nil];
+    for (NSUInteger i = 0; i < chooser->_choices.count && i < 3; ++i) {
+        CGRect size = [chooser->_choices[i] boundingRectWithSize:CGSizeMake(MAX(64, width - 64), CGFLOAT_MAX)
+            options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading attributes:attrs context:nil];
         CGFloat rowHeight = MAX(44, ceil(CGRectGetHeight(size)) + 16);
-        [rowHeights addObject:@(rowHeight)];
+        chooser->_rowHeights[i] = rowHeight;
         height += rowHeight;
     }
-    chooser.rowHeights = rowHeights;
     CGFloat maxHeight = MAX(120, CGRectGetHeight(self.view.bounds) * 0.65);
-    chooser.requiresScrolling = height > maxHeight;
-    chooser.preferredContentSize = CGSizeMake(width, MIN(height, maxHeight));
-    chooser.modalPresentationStyle = UIModalPresentationPopover;
-    UIPopoverPresentationController *popover = chooser.popoverPresentationController;
-    popover.delegate = chooser;
-    popover.sourceView = button;
-    popover.sourceRect = button.bounds;
-    popover.permittedArrowDirections = (UIPopoverArrowDirection)0;
-    [self presentViewController:chooser animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+    chooser->_requiresScrolling = height > maxHeight;
+    RTLCPresentPopover(self, chooser, button, CGSizeMake(width, MIN(height, maxHeight)), NO);
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == RTLCAppearanceSection) return [self appearanceCell:path.row];
+    if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) ||
+        (path.section == RTLCEntrySection && path.row == 1)) {
+        RTLCTimingKind kind = path.section == RTLCBehaviorSection
+            ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle)
+            : (_s.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
+        UITableViewCell *timing = RTLCMakeTimingCell(self, @selector(openTimingPicker:));
+        [self configureTimingCell:timing kind:kind];
+        return timing;
+    }
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
     if ([path isEqual:[self syncRowPath]]) {
         content.text = [self syncTitleForGlobal:[self usesGlobalSettings]];
-        content.textProperties.color = self.sharingAvailable ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
+        content.textProperties.color = _s.sharingAvailable ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
         content.textProperties.numberOfLines = 0;
         cell.contentConfiguration = content;
-        cell.selectionStyle = self.sharingAvailable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
-        cell.accessibilityTraits |= self.sharingAvailable ? UIAccessibilityTraitButton : (UIAccessibilityTraitButton | UIAccessibilityTraitNotEnabled);
+        cell.selectionStyle = _s.sharingAvailable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+        cell.accessibilityTraits |= _s.sharingAvailable ? UIAccessibilityTraitButton : (UIAccessibilityTraitButton | UIAccessibilityTraitNotEnabled);
         return cell;
-    }
-    if ((path.section == RTLCBehaviorSection && (path.row == 0 || path.row == 3)) || (path.section == RTLCEntrySection && path.row == 1)) {
-        RTLCTimingKind kind = path.section == RTLCBehaviorSection ? (path.row == 0 ? RTLCTimingDrag : RTLCTimingIdle) : (self.doubleTapSettings ? RTLCTimingDouble : RTLCTimingHold);
-        RTLCTimingCell *timing = [[RTLCTimingCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        [timing.valueButton addTarget:self action:@selector(openTimingPicker:) forControlEvents:UIControlEventPrimaryActionTriggered];
-        [self configureTimingCell:timing kind:kind];
-        return timing;
     }
     BOOL depthRow = path.section == RTLCBehaviorSection && path.row == 4;
     if (depthRow || (path.section == RTLCEntrySection && path.row == 0)) {
-        content.text = depthRow
-            ? RTLCText(@"收起深度",
-            @"Retraction Depth",
-            @"收起深度",
-            @"収納の深さ",
-            @"접기 깊이")
-            : RTLCText(@"进入方式",
-            @"Trigger",
-            @"進入方式",
-            @"開き方",
-            @"열기 방식");
+        content.text = RTLCText(depthRow ? RTLC_S_ROW_DEPTH : RTLC_S_ROW_TRIGGER);
         content.textProperties.numberOfLines = 0;
         cell.contentConfiguration = content;
 
@@ -1498,7 +1381,7 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
             // iOS 15 predates the public indicator configuration. Keep the
             // native menu but display its indicator with a system symbol.
             style.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"
-                                      withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightMedium]];
+                withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightMedium]];
             style.imagePlacement = NSDirectionalRectEdgeTrailing;
             style.imagePadding = 6;
         }
@@ -1512,12 +1395,9 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
             mode.tag = depthRow ? RTLCDepthChoiceTag : RTLCEntryChoiceTag;
             [mode addTarget:self action:@selector(showLegacyChoice:) forControlEvents:UIControlEventPrimaryActionTriggered];
         }
-        // On iOS 15 the selected UIAction and visible title are maintained by
-        // our menu handlers, avoiding a duplicate automatic indicator.
         mode.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
         mode.accessibilityLabel = content.text;
-        if (depthRow) [self updateDepthButton:mode];
-        else [self updateSettingsGestureButton:mode];
+        [self updateChoiceButton:mode isDepth:depthRow];
 
         // Size for every choice so selecting a longer label never shifts the indicator.
         UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -1530,7 +1410,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         CGFloat available = CGRectGetWidth(tableView.bounds) - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right;
         CGFloat accessoryWidth = MIN(ceil(widestChoice) + 44, MAX(90, floor(available * 0.50)));
         mode.frame = CGRectMake(0, 0, accessoryWidth, MAX(44, ceil(font.lineHeight)));
-        // Menus, time-value stacks and switches share UIKit's accessory alignment.
         cell.accessoryView = mode;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
@@ -1546,7 +1425,6 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
 
         // The standard table content owns the row height; the button only handles touches.
         UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
-        reset.translatesAutoresizingMaskIntoConstraints = NO;
         reset.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
         reset.tintColor = UIColor.systemBlueColor;
         reset.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -1558,94 +1436,50 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
         reset.tag = RTLCResetButtonTagBase + scope;
         [reset addTarget:self action:@selector(restoreDefaults:) forControlEvents:UIControlEventPrimaryActionTriggered];
         [cell addSubview:reset];
-        [NSLayoutConstraint activateConstraints:@[
-            [reset.leadingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.leadingAnchor],
-            [reset.trailingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.trailingAnchor],
-            [reset.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
-            [reset.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor]
-        ]];
+        RTLCPin(reset, cell.contentView.layoutMarginsGuide, cell.contentView, 0, NO);
         return cell;
-    } else {
-        UISwitch *toggle = [UISwitch new];
-        toggle.tag = path.section == RTLCGlobalSection ? 3 + path.row : path.section == RTLCCaptureSection ? 2 : (path.row == 2 ? 0 : 1);
-        if (toggle.tag == 3) {
-            content.text = RTLCText(@"统一所有 App 的设置与位置",
-            @"Sync Settings & Position Across All Apps",
-            @"統一所有 App 的設定與位置",
-            @"すべての App で設定と位置を統一",
-            @"모든 앱에서 설정 및 위치 통합");
-            toggle.on = self.sharingEnabled;
-            toggle.enabled = self.sharingAvailable;
-        } else if (toggle.tag == 4) {
-            content.text = RTLCText(@"排除此 App",
-            @"Exclude This App",
-            @"排除此 App",
-            @"この App を除外",
-            @"이 앱 제외");
-            toggle.on = self.sharingExcluded;
-        } else if (toggle.tag == 0) {
-            content.text = RTLCText(@"闲置收起",
-            @"Idle Retraction",
-            @"閒置收起",
-            @"待機時の収納",
-            @"대기 시 접기");
-            toggle.on = self.idleRetraction;
-        } else if (toggle.tag == 1) {
-            content.text = RTLCText(@"横屏避让灵动岛",
-            @"Avoid Dynamic Island in Landscape",
-            @"橫向避讓動態島",
-            @"横画面で Dynamic Island を回避",
-            @"가로 화면에서 Dynamic Island 회피");
-            toggle.on = self.islandAvoidance;
-        } else {
-            content.text = RTLCText(@"截屏和录屏隐藏侧键",
-            @"Hide in Screenshots & Recordings",
-            @"截圖和螢幕錄影隱藏側鍵",
-            @"スクリーンショットと画面収録で非表示",
-            @"스크린샷 및 화면 기록에서 숨기기");
-            toggle.on = self.captureRequested;
-        }
-        toggle.accessibilityLabel = content.text;
-        [toggle addTarget:self action:@selector(changeSwitch:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = toggle;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
+    static const uint8_t toggleTitles[5] = {
+        RTLC_S_ROW_IDLE_RETRACT, RTLC_S_ROW_ISLAND_AVOID, RTLC_S_ROW_CAPTURE_HIDE,
+        RTLC_S_ROW_GLOBAL_SYNC, RTLC_S_ROW_GLOBAL_EXCL
+    };
+    UISwitch *toggle = [UISwitch new];
+    NSInteger tag = path.section == RTLCGlobalSection ? 3 + path.row
+                  : path.section == RTLCCaptureSection ? 2 : (path.row == 2 ? 0 : 1);
+    toggle.tag = tag;
+    content.text = RTLCText(toggleTitles[tag]);
+    BOOL on = tag == 3 ? _s.sharingEnabled : tag == 4 ? _s.sharingExcluded
+            : tag == 0 ? _s.idleRetraction : tag == 1 ? _s.islandAvoidance : _s.captureRequested;
+    toggle.on = on;
+    if (tag == 3) toggle.enabled = _s.sharingAvailable;
+    toggle.accessibilityLabel = content.text;
+    [toggle addTarget:self action:@selector(changeSwitch:) forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = toggle;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.contentConfiguration = content;
     return cell;
 }
 - (void)changeSwitch:(UISwitch *)sender {
     if (sender.tag >= 3) {
-        if (!self.onSharingChange || !self.onSharingChange(sender.tag == 3, sender.isOn)) {
+        if (![_overlay panel:self didChangeSharing:(sender.tag == 3) enabled:sender.isOn]) {
             [sender setOn:!sender.isOn animated:YES];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能保存",
-            @"Couldn't Save",
-            @"無法儲存",
-            @"保存できませんでした",
-            @"저장할 수 없음")
-                message:RTLCText(@"暂时无法保存全局设置，请重试。",
-            @"Unable to save global settings right now. Please try again.",
-            @"暫時無法儲存全域設定，請重試。",
-            @"現在グローバル設定を保存できません。もう一度お試しください。",
-            @"지금은 전역 설정을 저장할 수 없습니다. 다시 시도해 주세요.")
-                preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:alert animated:YES completion:nil];
+            RTLCShowOKAlert(self, RTLC_S_SAVE_FAIL_TITLE, RTLC_S_SAVE_FAIL_MSG);
         }
         return;
     }
     if (sender.tag == 0) {
-        BOOL previous = self.idleRetraction;
-        self.idleRetraction = sender.isOn;
-        if (previous != self.idleRetraction) {
-            NSArray *paths = @[[NSIndexPath indexPathForRow:3 inSection:RTLCBehaviorSection], [NSIndexPath indexPathForRow:4 inSection:RTLCBehaviorSection]];
-            [UIView performWithoutAnimation:^{
-                if (self.idleRetraction) [self.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
-                else [self.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
-            }];
+        BOOL previous = _s.idleRetraction;
+        _s.idleRetraction = sender.isOn;
+        if (previous != _s.idleRetraction) {
+            NSArray *paths = @[[NSIndexPath indexPathForRow:3 inSection:RTLCBehaviorSection],
+                               [NSIndexPath indexPathForRow:4 inSection:RTLCBehaviorSection]];
+            BOOL was = RTLCBeginNoAnim();
+            if (_s.idleRetraction) [self.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
+            else [self.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
+            RTLCEndNoAnim(was);
         }
-    }
-    else if (sender.tag == 1) self.islandAvoidance = sender.isOn;
-    else self.captureRequested = sender.isOn;
+    } else if (sender.tag == 1) _s.islandAvoidance = sender.isOn;
+    else _s.captureRequested = sender.isOn;
     [self refreshBehaviorFooter];
     [self commitSettings];
 }
@@ -1655,259 +1489,153 @@ static const NSInteger RTLCEntryChoiceTag = 510, RTLCDepthChoiceTag = 511;
     if (toggle && toggle.isOn != value) [toggle setOn:value animated:NO];
 }
 - (void)refreshVisibleProfileAfterSharing:(BOOL)wasSharing idleWasOn:(BOOL)idleWasOn resetting:(BOOL)resetting {
-    [UIView performWithoutAnimation:^{
-        NSString *footer = [self footerTextForSection:RTLCGlobalSection];
-        BOOL footerChanged = self.globalFooterLabel && ![self.globalFooterLabel.text isEqualToString:footer];
-        if (self.sharingEnabled != wasSharing || self.idleRetraction != idleWasOn || footerChanged) {
-            self.globalFooterLabel.text = footer;
-            [self.tableView beginUpdates];
-            if (self.sharingEnabled != wasSharing) {
-                NSIndexPath *exclusion = [NSIndexPath indexPathForRow:1 inSection:RTLCGlobalSection];
-                if (self.sharingEnabled) [self.tableView insertRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
-                else [self.tableView deleteRowsAtIndexPaths:@[exclusion] withRowAnimation:UITableViewRowAnimationNone];
-            }
-            if (self.idleRetraction != idleWasOn) {
-                NSArray *paths = @[[NSIndexPath indexPathForRow:3 inSection:RTLCBehaviorSection], [NSIndexPath indexPathForRow:4 inSection:RTLCBehaviorSection]];
-                if (self.idleRetraction) [self.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
-                else [self.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
-            }
-            [self.tableView endUpdates];
+    BOOL was = RTLCBeginNoAnim();
+    NSString *footer = [self footerTextForSection:RTLCGlobalSection];
+    BOOL footerChanged = _globalFooterLabel && ![_globalFooterLabel.text isEqualToString:footer];
+    if (_s.sharingEnabled != wasSharing || _s.idleRetraction != idleWasOn || footerChanged) {
+        _globalFooterLabel.text = footer;
+        [self.tableView beginUpdates];
+        if (_s.sharingEnabled != wasSharing) {
+            NSArray *ex = @[[NSIndexPath indexPathForRow:1 inSection:RTLCGlobalSection]];
+            if (_s.sharingEnabled) [self.tableView insertRowsAtIndexPaths:ex withRowAnimation:UITableViewRowAnimationNone];
+            else [self.tableView deleteRowsAtIndexPaths:ex withRowAnimation:UITableViewRowAnimationNone];
         }
-        for (NSInteger row = 0; row < 3; ++row) {
-            UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
-            if (resetting || slider.isTracking) [self resetVisibleAppearanceSlider:row];
-            [self updateAppearanceControls:row synchronizeSlider:YES];
+        if (_s.idleRetraction != idleWasOn) {
+            NSArray *paths = @[[NSIndexPath indexPathForRow:3 inSection:RTLCBehaviorSection],
+                               [NSIndexPath indexPathForRow:4 inSection:RTLCBehaviorSection]];
+            if (_s.idleRetraction) [self.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
+            else [self.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
         }
-        [self syncVisibleSettingSwitch:self.idleRetraction section:RTLCBehaviorSection row:2];
-        [self syncVisibleSettingSwitch:self.islandAvoidance section:RTLCBehaviorSection row:1];
-        NSIndexPath *modePath = [NSIndexPath indexPathForRow:0 inSection:RTLCEntrySection];
-        UITableViewCell *modeCell = [self.tableView cellForRowAtIndexPath:modePath];
-        [self updateSettingsGestureButton:(UIButton *)modeCell.accessoryView];
-        [self refreshTimingRows];
-        if (self.idleRetraction) {
-            UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:RTLCBehaviorSection]];
-            [self updateDepthButton:(UIButton *)cell.accessoryView];
-        }
-        [self refreshBehaviorFooter];
-        [self syncVisibleSettingSwitch:self.captureRequested section:RTLCCaptureSection row:0];
-        [self syncVisibleSettingSwitch:self.sharingEnabled section:RTLCGlobalSection row:0];
-        if (self.sharingEnabled) [self syncVisibleSettingSwitch:self.sharingExcluded section:RTLCGlobalSection row:1];
-        NSIndexPath *syncPath = [self syncRowPath];
-        if (syncPath) [self.tableView reloadRowsAtIndexPaths:@[syncPath] withRowAnimation:UITableViewRowAnimationNone];
-        [self.tableView layoutIfNeeded];
-    }];
+        [self.tableView endUpdates];
+    }
+    for (NSInteger row = 0; row < 3; ++row) {
+        UISlider *slider = (UISlider *)[self.tableView viewWithTag:100 + row];
+        if (resetting || slider.isTracking) [self resetVisibleAppearanceSlider:row];
+        [self updateAppearanceControls:row synchronizeSlider:YES];
+    }
+    [self syncVisibleSettingSwitch:_s.idleRetraction section:RTLCBehaviorSection row:2];
+    [self syncVisibleSettingSwitch:_s.islandAvoidance section:RTLCBehaviorSection row:1];
+    UITableViewCell *modeCell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:RTLCEntrySection]];
+    [self updateChoiceButton:(UIButton *)modeCell.accessoryView isDepth:NO];
+    [self refreshTimingRows];
+    if (_s.idleRetraction) {
+        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:RTLCBehaviorSection]];
+        [self updateChoiceButton:(UIButton *)cell.accessoryView isDepth:YES];
+    }
+    [self refreshBehaviorFooter];
+    [self syncVisibleSettingSwitch:_s.captureRequested section:RTLCCaptureSection row:0];
+    [self syncVisibleSettingSwitch:_s.sharingEnabled section:RTLCGlobalSection row:0];
+    if (_s.sharingEnabled) [self syncVisibleSettingSwitch:_s.sharingExcluded section:RTLCGlobalSection row:1];
+    NSIndexPath *syncPath = [self syncRowPath];
+    if (syncPath) [self.tableView reloadRowsAtIndexPaths:@[syncPath] withRowAnimation:UITableViewRowAnimationNone];
+    [self.tableView layoutIfNeeded];
+    RTLCEndNoAnim(was);
 }
 - (void)performRestoreDefaults:(RTLCResetScope)scope {
-    if (self.onReset && self.onReset(scope)) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"未能恢复默认",
-            @"Couldn't Reset",
-            @"無法恢復預設",
-            @"リセットできませんでした",
-            @"초기화할 수 없음")
-        message:RTLCText(@"暂时无法保存全局设置，原有设置未改动。",
-            @"Unable to save global settings right now. Existing settings were not changed.",
-            @"暫時無法儲存全域設定，原有設定未變動。",
-            @"現在グローバル設定を保存できません。元の設定は変更されていません。",
-            @"지금은 전역 설정을 저장할 수 없습니다. 기존 설정은 변경되지 않았습니다.")
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    if ([_overlay panel:self didResetScope:scope]) return;
+    RTLCShowOKAlert(self, RTLC_S_RESET_FAIL_TITLE, RTLC_S_RESET_FAIL_MSG);
 }
-
 - (void)restoreDefaults:(UIButton *)sender {
     RTLCResetScope scope = (RTLCResetScope)(sender.tag - RTLCResetButtonTagBase);
     if (scope < RTLCResetPosition || scope > RTLCResetAll || self.presentedViewController) return;
-    NSString *message;
-    switch (scope) {
-        case RTLCResetPosition:
-            message = RTLCText(@"将停靠位置恢复默认，不影响外观和操作设置。",
-                @"Reset the docking position to default without affecting appearance or control settings.",
-                @"將停靠位置恢復預設，不影響外觀與操作設定。",
-                @"配置位置を初期設定に戻します。外観や操作設定には影響しません。",
-                @"배치 위치를 기본값으로 되돌립니다. 외관이나 조작 설정에는 영향을 주지 않습니다.");
-            break;
-        case RTLCResetAppearance:
-            message = RTLCText(@"将侧键大小和不透明度恢复默认，不影响停靠位置和操作设置。",
-                @"Reset button size and opacity to defaults without affecting position or control settings.",
-                @"將側鍵大小與不透明度恢復預設，不影響停靠位置與操作設定。",
-                @"ボタンサイズと不透明度を初期設定に戻します。配置位置や操作設定には影響しません。",
-                @"버튼 크기와 불투명도를 기본값으로 되돌립니다. 배치 위치나 조작 설정에는 영향을 주지 않습니다.");
-            break;
-        case RTLCResetBehavior:
-            message = RTLCText(@"将侧键行为和进入设置方式恢复默认，不影响截屏和录屏隐藏。",
-                @"Reset edge button behavior and Open Settings options to defaults without affecting screenshot and recording hiding.",
-                @"將側鍵行為與進入設定方式恢復預設，不影響截圖和螢幕錄影隱藏。",
-                @"エッジボタンの動作と設定の開き方を初期設定に戻します。スクリーンショット・画面収録での非表示には影響しません。",
-                @"엣지 버튼 동작과 설정 열기 방식을 기본값으로 되돌립니다. 스크린샷 및 화면 기록 숨기기에는 영향을 주지 않습니다.");
-            break;
-        case RTLCResetAll:
-            message = RTLCText(@"将当前 App 的全部侧键设置和位置恢复默认，关闭全局设置并清空排除名单，不影响其他 App 的独立设置。",
-                @"Reset all edge button settings and position for this app to defaults, disable global settings, and clear the exclusion list without affecting other apps' per-app settings.",
-                @"將目前 App 的全部側鍵設定與位置恢復預設，關閉全域設定並清空排除名單，不影響其他 App 的獨立設定。",
-                @"この App のエッジボタン設定と位置をすべて初期値に戻し、グローバル設定をオフにして除外リストを消去します。他の App の個別設定には影響しません。",
-                @"이 앱의 모든 엣지 버튼 설정과 위치를 기본값으로 되돌리고, 전역 설정을 끄며 제외 목록을 비웁니다. 다른 앱의 개별 설정에는 영향을 주지 않습니다.");
-            break;
-    }
+    static const uint8_t msgIDs[4] = {
+        RTLC_S_RESET_POS_MSG, RTLC_S_RESET_APP_MSG, RTLC_S_RESET_BEH_MSG, RTLC_S_RESET_ALL_MSG
+    };
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCResetTitle(scope)
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"取消", @"Cancel", @"取消", @"キャンセル", @"취소") style:UIAlertActionStyleCancel handler:nil]];
+        message:RTLCText(msgIDs[scope]) preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(RTLC_S_CANCEL) style:UIAlertActionStyleCancel handler:nil]];
     __weak RTLCSettingsController *weakSelf = self;
-    NSString *confirm = scope == RTLCResetAll
-        ? RTLCText(@"恢复全部", @"Reset All", @"恢復全部", @"すべて戻す", @"모두 초기화")
-        : RTLCText(@"恢复", @"Reset", @"恢復", @"リセット", @"초기화");
-    [alert addAction:[UIAlertAction actionWithTitle:confirm style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [weakSelf performRestoreDefaults:scope];
-    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:RTLCText(scope == RTLCResetAll ? RTLC_S_RESET_ALL_CONFIRM : RTLC_S_RESET_CONFIRM)
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [weakSelf performRestoreDefaults:scope];
+        }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-
 @end
 
 static char RTLCGeometryContext;
-@interface RTLCEdgeOverlay : UIView <UIGestureRecognizerDelegate>
-@property(nonatomic, strong) NSURL *sharedProfileURL;
-@property(nonatomic, copy) NSString *sharedAppID;
-@property(nonatomic) BOOL usingSharedProfile, usesDefaultDockHeight;
-- (NSDictionary *)readEffectiveProfile;
-- (NSDictionary *)refreshEffectiveProfile;
-- (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state;
-- (void)persistProfilePatch:(NSDictionary *)patch;
-@property(nonatomic, weak) UIWindowScene *observedScene;
-@property(nonatomic) BOOL observingDevice;
-@property(nonatomic) NSUInteger geometryGeneration;
-@property(nonatomic, strong) UIView *carrier, *legacyMaterial;
-@property(nonatomic, strong) UIVisualEffectView *glass;
-@property(nonatomic) BOOL usesNativeGlass;
-@property(nonatomic) BOOL leading;
-@property(nonatomic) CGFloat fraction;
-@property(nonatomic) int blockedDockSide;
-@property(nonatomic) CGFloat landscapeFraction;
-@property(nonatomic) BOOL idleRetraction;
-@property(nonatomic) NSInteger idleDelay, settingsHold, settingsDouble, dragHold, idleDepth;
-@property(nonatomic) BOOL islandAvoidance;
-@property(nonatomic, weak) UINavigationController *settingsPanel;
-@property(nonatomic) BOOL settingsClosing, closingTapTracking, returnAfterSettings, settingsTouchTracking;
-@property(nonatomic) NSUInteger settingsGeneration;
-@property(nonatomic) BOOL captureRequested;
-@property(nonatomic) BOOL captureAttempted;
-@property(nonatomic) NSInteger sizePercent, activePercent, idlePercent;
-@property(nonatomic) BOOL previewIdle;
-@property(nonatomic) RTLCCaptureStatus captureStatus;
-@property(nonatomic, strong) RTLCCaptureField *captureField;
-@property(nonatomic, weak) UIView *captureCanvas;
-@property(nonatomic) BOOL legacyHeight;
-@property(nonatomic) BOOL tracking;
-@property(nonatomic) BOOL holdFired;
-@property(nonatomic) BOOL doubleTapSettings, completingSettingsDoubleTap;
-@property(nonatomic) NSTimeInterval waitingTapDeadline;
-- (void)clearPendingTap;
-- (void)updateSettingsAccessibilityHint;
-@property(nonatomic, strong) UIImpactFeedbackGenerator *holdFeedback;
-@property(nonatomic, strong) UIImpactFeedbackGenerator *tapFeedback;
-@property(nonatomic, strong) UISelectionFeedbackGenerator *settingsFeedback;
-@property(nonatomic) CGPoint startCenter;
-@property(nonatomic, strong) RTLCEdgeTouch *touch;
-@property(nonatomic) CGRect previousArea;
-@property(nonatomic) BOOL suspended;
-@property(nonatomic) BOOL opening;
-@property(nonatomic) NSUInteger requestID;
-@property(nonatomic, weak) UIAlertController *failureAlert;
-@property(nonatomic) NSTimeInterval nextOpenTime;
-- (void)suspend;
-- (void)resume;
-- (void)cancelInteraction;
-- (void)returnToLC;
-- (void)returnToLCWithFeedback:(BOOL)feedback;
-- (void)wake;
-- (int)currentBlockedDockSide;
-- (BOOL)openSettings;
-- (BOOL)openSettingsWithFeedback:(BOOL)feedback;
-- (void)refreshCaptureLayer;
-- (void)restorePlainAppearance;
-@end
 
 @implementation RTLCEdgeOverlay
 - (NSDictionary *)readEffectiveProfile {
-    NSDictionary *state = RTLCSharedRead(self.sharedProfileURL);
-    self.usingSharedProfile = RTLCSharedApplies(state, self.sharedAppID);
-    NSDictionary *profile = self.usingSharedProfile ? RTLCSharedDictionary(state[RTLCSharedProfileKey]) : RTLCLocalProfile();
-    _leading = [RTLCProfileNumber(profile, RTLCSideKey) boolValue];
-    NSNumber *height = RTLCProfileNumber(profile, RTLCHeightKey);
-    NSNumber *legacy = RTLCProfileNumber(profile, RTLCLegacyHeightKey);
-    _legacyHeight = !height && legacy != nil;
-    _usesDefaultDockHeight = !height && !legacy;
+    NSDictionary *state = RTLCSharedRead(_sharedProfileURL);
+    _s.usingSharedProfile = RTLCSharedApplies(state, _sharedAppID);
+    NSDictionary *profile = _s.usingSharedProfile ? RTLCSharedDictionary(state[RTLCSharedProfileKey]) : RTLCLocalProfile();
+    _s.leading = [RTLCProfileNumber(profile, RTLCKeySide) boolValue];
+    NSNumber *height = RTLCProfileNumber(profile, RTLCKeyHeight);
+    NSNumber *legacy = RTLCProfileNumber(profile, RTLCKeyLegacyHeight);
+    _s.legacyHeight = !height && legacy != nil;
+    _s.usesDefaultDockHeight = !height && !legacy;
     double saved = (height ?: legacy ?: @0.6).doubleValue;
-    _fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
-    _idleRetraction = (RTLCProfileNumber(profile, RTLCIdleKey) ?: @YES).boolValue;
-    _idleDelay = RTLCTimingClamp(RTLCTimingIdle, (RTLCProfileNumber(profile, RTLCIdleDelayKey) ?: @(RTLCTimingDefault(RTLCTimingIdle))).integerValue);
-    _dragHold = RTLCTimingClamp(RTLCTimingDrag, (RTLCProfileNumber(profile, RTLCDragHoldKey) ?: @(RTLCTimingDefault(RTLCTimingDrag))).integerValue);
-    _idleDepth = MAX(0, MIN(2, (RTLCProfileNumber(profile, RTLCIdleDepthKey) ?: @1).integerValue));
-    _settingsHold = RTLCTimingClamp(RTLCTimingHold, (RTLCProfileNumber(profile, RTLCSettingsHoldKey) ?: @(RTLCTimingDefault(RTLCTimingHold))).integerValue);
-    _settingsDouble = RTLCTimingClamp(RTLCTimingDouble, (RTLCProfileNumber(profile, RTLCSettingsDoubleKey) ?: @(RTLCTimingDefault(RTLCTimingDouble))).integerValue);
-    _islandAvoidance = (RTLCProfileNumber(profile, RTLCIslandKey) ?: @YES).boolValue;
-    _captureRequested = [RTLCProfileNumber(profile, RTLCCaptureKey) boolValue];
-    _doubleTapSettings = (RTLCProfileNumber(profile, RTLCSettingsGestureKey) ?: @YES).boolValue;
+    _s.fraction = isfinite(saved) ? bounded(saved, 0, 1) : 0.6;
+    _s.idleRetraction = (RTLCProfileNumber(profile, RTLCKeyIdle) ?: @YES).boolValue;
+    _s.idleDelay = RTLCTimingClamp(RTLCTimingIdle, (RTLCProfileNumber(profile, RTLCKeyIdleDelay) ?: @(RTLCTimingDefault(RTLCTimingIdle))).integerValue);
+    _s.dragHold = RTLCTimingClamp(RTLCTimingDrag, (RTLCProfileNumber(profile, RTLCKeyDragHold) ?: @(RTLCTimingDefault(RTLCTimingDrag))).integerValue);
+    _s.idleDepth = MAX(0, MIN(2, (RTLCProfileNumber(profile, RTLCKeyIdleDepth) ?: @1).integerValue));
+    _s.settingsHold = RTLCTimingClamp(RTLCTimingHold, (RTLCProfileNumber(profile, RTLCKeySettingsHold) ?: @(RTLCTimingDefault(RTLCTimingHold))).integerValue);
+    _s.settingsDouble = RTLCTimingClamp(RTLCTimingDouble, (RTLCProfileNumber(profile, RTLCKeySettingsDouble) ?: @(RTLCTimingDefault(RTLCTimingDouble))).integerValue);
+    _s.islandAvoidance = (RTLCProfileNumber(profile, RTLCKeyIsland) ?: @YES).boolValue;
+    _s.captureRequested = [RTLCProfileNumber(profile, RTLCKeyCapture) boolValue];
+    _s.doubleTapSettings = (RTLCProfileNumber(profile, RTLCKeySettingsGesture) ?: @YES).boolValue;
     [self updateSettingsAccessibilityHint];
-    NSNumber *size = RTLCProfileNumber(profile, RTLCSizeKey), *opacity = RTLCProfileNumber(profile, RTLCOpacityKey);
+    NSNumber *size = RTLCProfileNumber(profile, RTLCKeySize), *opacity = RTLCProfileNumber(profile, RTLCKeyOpacity);
     NSInteger previousSize = size ? RTLCSizePercent(size.doubleValue) : 100;
     NSInteger previousOpacity = opacity ? RTLCOpacityPercent(opacity.doubleValue) : 100;
-    _sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCSizePercentKey) ?: @(previousSize)).doubleValue, RTLCFineSizeMin, RTLCFineSizeMax);
-    _activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCActivePercentKey) ?: @(previousOpacity)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax);
-    _idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCIdlePercentKey) ?: @(_activePercent)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax);
+    _s.sizePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCKeySizePercent) ?: @(previousSize)).doubleValue, RTLCFineSizeMin, RTLCFineSizeMax);
+    _s.activePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCKeyActivePercent) ?: @(previousOpacity)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax);
+    _s.idlePercent = RTLCFinePercent((RTLCProfileNumber(profile, RTLCKeyIdlePercent) ?: @(_s.activePercent)).doubleValue, RTLCFineOpacityMin, RTLCFineOpacityMax);
     return state;
 }
 - (NSDictionary *)refreshEffectiveProfile {
-    BOOL leading = self.leading, capture = self.captureRequested, island = self.islandAvoidance;
-    BOOL defaultHeight = self.usesDefaultDockHeight;
-    NSInteger size = self.sizePercent;
-    CGFloat fraction = self.fraction;
+    BOOL leading = _s.leading, capture = _s.captureRequested, island = _s.islandAvoidance;
+    BOOL defaultHeight = _s.usesDefaultDockHeight;
+    NSInteger size = _s.sizePercent;
+    CGFloat fraction = _s.fraction;
     NSDictionary *state = [self readEffectiveProfile];
-    if (size != self.sizePercent) [self resizeButton];
-    if (capture != self.captureRequested) {
-        self.captureAttempted = NO;
+    if (size != _s.sizePercent) [self resizeButton];
+    if (capture != _s.captureRequested) {
+        _s.captureAttempted = NO;
         [self refreshCaptureLayer];
     }
-    if (leading != self.leading || fraction != self.fraction || island != self.islandAvoidance ||
-        defaultHeight != self.usesDefaultDockHeight) self.landscapeFraction = NAN;
+    if (leading != _s.leading || fraction != _s.fraction || island != _s.islandAvoidance ||
+        defaultHeight != _s.usesDefaultDockHeight) _s.landscapeFraction = NAN;
     [self setNeedsLayout];
-    [self wake];
+    [self wakeOverlay];
     return state;
 }
 - (void)persistProfilePatch:(NSDictionary *)patch {
-    RTLCWriteEffectivePatch(self.sharedProfileURL, self.sharedAppID, self.usingSharedProfile,
+    RTLCWriteEffectivePatch(_sharedProfileURL, _sharedAppID, _s.usingSharedProfile,
                             NSUserDefaults.standardUserDefaults, patch);
 }
 - (void)applyProfileToPanel:(RTLCSettingsController *)panel state:(NSDictionary *)state {
-    panel.sharingAvailable = self.sharedProfileURL != nil && self.sharedAppID.length > 0;
-    panel.sharingEnabled = panel.sharingAvailable && RTLCSharedEnabled(state);
-    panel.sharingExcluded = panel.sharingAvailable && RTLCSharedExcluded(state, self.sharedAppID);
-    panel.sharingHasProfile = panel.sharingAvailable && RTLCSharedHasProfile(state);
-    panel.idleRetraction = self.idleRetraction;
-    panel.idleDelay = self.idleDelay;
-    panel.dragHold = self.dragHold;
-    panel.idleDepth = self.idleDepth;
-    panel.settingsHold = self.settingsHold;
-    panel.settingsDouble = self.settingsDouble;
-    panel.islandAvoidance = self.islandAvoidance;
-    panel.captureRequested = self.captureRequested;
-    panel.doubleTapSettings = self.doubleTapSettings;
-    panel.sizePercent = self.sizePercent;
-    panel.activePercent = self.activePercent;
-    panel.idlePercent = self.idlePercent;
-    [panel updateCaptureStatus:self.captureStatus];
-    panel.previewIdle = NO;
-    panel.appearanceTracking = NO;
+    panel->_s.sharingAvailable = _sharedProfileURL != nil && _sharedAppID.length > 0;
+    panel->_s.sharingEnabled = panel->_s.sharingAvailable && RTLCSharedEnabled(state);
+    panel->_s.sharingExcluded = panel->_s.sharingAvailable && RTLCSharedExcluded(state, _sharedAppID);
+    panel->_s.sharingHasProfile = panel->_s.sharingAvailable && RTLCSharedHasProfile(state);
+    panel->_s.idleRetraction = _s.idleRetraction;
+    panel->_s.idleDelay = _s.idleDelay;
+    panel->_s.dragHold = _s.dragHold;
+    panel->_s.idleDepth = _s.idleDepth;
+    panel->_s.settingsHold = _s.settingsHold;
+    panel->_s.settingsDouble = _s.settingsDouble;
+    panel->_s.islandAvoidance = _s.islandAvoidance;
+    panel->_s.captureRequested = _s.captureRequested;
+    panel->_s.doubleTapSettings = _s.doubleTapSettings;
+    panel->_s.sizePercent = _s.sizePercent;
+    panel->_s.activePercent = _s.activePercent;
+    panel->_s.idlePercent = _s.idlePercent;
+    [panel updateCaptureStatus:_s.captureStatus];
+    panel->_s.previewIdle = NO;
+    panel->_s.appearanceTracking = NO;
 }
 - (void)updateLegacyOutlineColor {
-    if (self.usesNativeGlass || !self.glass) return;
+    if (_s.usesNativeGlass || !_glass) return;
     UIColor *stroke = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.glass.layer.borderWidth = 0.5;
-    self.glass.layer.borderColor = stroke.CGColor;
+    _glass.layer.borderWidth = 0.5;
+    _glass.layer.borderColor = stroke.CGColor;
     [CATransaction commit];
 }
-
 // Keep the resolved CALayer color current on both older and newer iOS.
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
 #pragma clang diagnostic push
@@ -1925,26 +1653,22 @@ static char RTLCGeometryContext;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.accessibilityLabel = RTLCText(@"返回 LiveContainer", @"Return to LiveContainer", @"返回 LiveContainer", @"LiveContainer に戻る", @"LiveContainer로 돌아가기");
+    self.accessibilityLabel = RTLCText(RTLC_S_A11Y_RETURN);
     self.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc]
-        initWithName:RTLCText(@"侧键设置",
-            @"Edge Button Settings",
-            @"側鍵設定",
-            @"エッジボタン設定",
-            @"엣지 버튼 설정") target:self selector:@selector(accessSettings:)]];
+        initWithName:RTLCText(RTLC_S_SETTINGS_TITLE) target:self selector:@selector(accessSettings:)]];
 
     _sharedProfileURL = RTLCSharedProfileURL();
     _sharedAppID = [RTLCSharedAppIdentifier() copy];
-    _landscapeFraction = NAN;
+    _s.landscapeFraction = NAN;
     [self readEffectiveProfile];
 
-    _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth(_sizePercent), RTLCFineSizeHeight(_sizePercent))];
-    _carrier.alpha = _activePercent / 100.0;
-    _usesNativeGlass = RTLCUsesModernDesign();
+    _carrier = [[UIView alloc] initWithFrame:CGRectMake(0, 0, RTLCFineSizeWidth((int)_s.sizePercent), RTLCFineSizeHeight((int)_s.sizePercent))];
+    _carrier.alpha = _s.activePercent / 100.0;
+    _s.usesNativeGlass = RTLCUsesModernDesign();
     [self addSubview:_carrier];
 
     if (@available(iOS 26.0, *)) {
-        if (_usesNativeGlass) {
+        if (_s.usesNativeGlass) {
             UIGlassEffect *material = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
             material.interactive = YES;
             _glass = [[UIVisualEffectView alloc] initWithEffect:material];
@@ -1952,24 +1676,19 @@ static char RTLCGeometryContext;
         }
     }
     if (!_glass) {
-        _usesNativeGlass = NO;
+        _s.usesNativeGlass = NO;
         _glass = [[UIVisualEffectView alloc] initWithEffect:
                   [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
-        _glass.layer.cornerRadius = RTLCFineSizeWidth(self.sizePercent) / 2;
+        _glass.layer.cornerRadius = RTLCFineSizeWidth((int)_s.sizePercent) / 2;
         _glass.clipsToBounds = YES;
     }
     // Native Liquid Glass provides its own optics. Only traditional blur
     // receives the ordinary, unmasked supplemental shadow.
-    if (!_usesNativeGlass) {
-        // A single visual host keeps blur, outline and shadow together when
-        // reparented into the optional secure capture canvas.
+    if (!_s.usesNativeGlass) {
         _legacyMaterial = [[UIView alloc] initWithFrame:_carrier.bounds];
         _legacyMaterial.backgroundColor = UIColor.clearColor;
         _legacyMaterial.clipsToBounds = NO;
         [_carrier addSubview:_legacyMaterial];
-        // Restore the original direct CALayer projection from the initial
-        // dynamic-shadow preview. Put it on the material host so capture
-        // hiding still includes the entire shadow and blur together.
         _legacyMaterial.layer.shadowColor = UIColor.blackColor.CGColor;
         _legacyMaterial.layer.shadowRadius = 2.5;
         _legacyMaterial.layer.shadowOpacity = 0.22;
@@ -1978,167 +1697,149 @@ static char RTLCGeometryContext;
     }
     _glass.frame = _carrier.bounds;
     if (@available(iOS 17.5, *)) {
-        _holdFeedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid
-                                                                      forView:_glass];
+        _holdFeedback = [UIImpactFeedbackGenerator feedbackGeneratorWithStyle:UIImpactFeedbackStyleRigid forView:_glass];
     } else {
         _holdFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
     }
     _tapFeedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     _settingsFeedback = [UISelectionFeedbackGenerator new];
     [(_legacyMaterial ?: _carrier) addSubview:_glass];
-    // Liquid Glass supplies its own contour. Use the adaptive separator only
-    // when using the traditional material, including compatibility hosts.
-    if (!_usesNativeGlass) {
-        // Use the blur's own clipped capsule layer, not a separately
-        // positioned outline view or path.
-        [self updateLegacyOutlineColor];
-    }
+    if (!_s.usesNativeGlass) [self updateLegacyOutlineColor];
 
     RTLCEdgeTouch *touch = [[RTLCEdgeTouch alloc] initWithTarget:self action:@selector(onTouch:)];
     _touch = touch;
-    touch.coordinateView = self;
+    touch->_coordinateView = self;
     touch.delegate = self;
     touch.cancelsTouchesInView = NO;
     touch.delaysTouchesBegan = NO;
     touch.delaysTouchesEnded = NO;
     [_glass addGestureRecognizer:touch];
-    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+
     // Transient interruptions (Control Center, banners, system alerts) only cancel
     // the current interaction; leaving the foreground suspends the control.
-    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification,
-           UISceneWillDeactivateNotification]) {
-        [nc addObserver:self selector:@selector(interrupt:) name:name object:nil];
-    }
-    for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification,
-           UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification]) {
-        [nc addObserver:self selector:@selector(deactivate:) name:name object:nil];
-    }
-    for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification,
-           UIAccessibilityVoiceOverStatusDidChangeNotification,
-           UIAccessibilitySwitchControlStatusDidChangeNotification,
-           UIAccessibilityReduceTransparencyStatusDidChangeNotification,
-           UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
-        [nc addObserver:self selector:@selector(accessibilityChanged:) name:name object:nil];
-    }
+    const __unsafe_unretained NSNotificationName interrupts[] = {
+        UIApplicationWillResignActiveNotification, UISceneWillDeactivateNotification
+    };
+    const __unsafe_unretained NSNotificationName deactivates[] = {
+        UIApplicationDidEnterBackgroundNotification, UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification
+    };
+    const __unsafe_unretained NSNotificationName a11y[] = {
+        UIAccessibilityReduceMotionStatusDidChangeNotification, UIAccessibilityVoiceOverStatusDidChangeNotification,
+        UIAccessibilitySwitchControlStatusDidChangeNotification, UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+        UIAccessibilityDarkerSystemColorsStatusDidChangeNotification
+    };
+    RTLCAddObservers(self, @selector(interrupt:), interrupts, 2);
+    RTLCAddObservers(self, @selector(deactivate:), deactivates, 3);
+    RTLCAddObservers(self, @selector(accessibilityChanged:), a11y, 5);
     return self;
 }
-
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
         shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return other.view == self.glass || [other.view isDescendantOfView:self.glass];
+    return other.view == _glass || [other.view isDescendantOfView:_glass];
 }
-
 - (BOOL)concernsMe:(NSNotification *)note {
     return ![note.object isKindOfClass:UIScene.class] || note.object == self.window.windowScene;
 }
 - (void)interrupt:(NSNotification *)note {
-    if ([self concernsMe:note] && !self.suspended) [self cancelInteraction];
+    if ([self concernsMe:note] && !_s.suspended) [self cancelInteraction];
 }
 - (void)deactivate:(NSNotification *)note {
-    if ([self concernsMe:note]) [self suspend];
+    if ([self concernsMe:note]) [self suspendOverlay];
 }
 - (void)accessibilityChanged:(NSNotification *)note {
-    if (!self.suspended) { [self cancelInteraction]; [self wake]; }
+    if (!_s.suspended) { [self cancelInteraction]; [self wakeOverlay]; }
 }
 // Match the original ordinary shadow directly to the material's capsule.
 - (void)updateShadowGeometry {
-    if (!self.legacyMaterial) return;
-    CGRect bounds = self.carrier.bounds;
+    if (!_legacyMaterial) return;
+    CGRect bounds = _carrier.bounds;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.legacyMaterial.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds
-                                                              cornerRadius:CGRectGetWidth(bounds) / 2].CGPath;
+    _legacyMaterial.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds
+                                                                 cornerRadius:CGRectGetWidth(bounds) / 2].CGPath;
     [CATransaction commit];
 }
 // Keep the supplemental shadow pointing inward as the carrier crosses the screen.
 - (void)moveCarrierToCenter:(CGPoint)center {
-    if (!CGPointEqualToPoint(self.carrier.center, center)) self.carrier.center = center;
-    if (!self.legacyMaterial) return;
+    if (!CGPointEqualToPoint(_carrier.center, center)) _carrier.center = center;
+    if (!_legacyMaterial) return;
     CGRect area = [self safeMovementArea];
     CGFloat mid = CGRectGetMidX(self.bounds);
     CGFloat span = center.x <= mid ? mid - CGRectGetMinX(area) : CGRectGetMaxX(area) - mid;
     CGFloat offset = span > 0 ? bounded((mid - center.x) / span, -1, 1) : 0;
     CGSize shadow = CGSizeMake(offset, 0);
-    if (!CGSizeEqualToSize(self.legacyMaterial.layer.shadowOffset, shadow))
-        self.legacyMaterial.layer.shadowOffset = shadow;
+    if (!CGSizeEqualToSize(_legacyMaterial.layer.shadowOffset, shadow))
+        _legacyMaterial.layer.shadowOffset = shadow;
 }
 - (void)cancelInteraction {
     [self clearPendingTap];
-    self.returnAfterSettings = NO;
-    self.closingTapTracking = NO;
-    self.settingsTouchTracking = NO;
-    self.tracking = NO;
-    self.holdFired = NO;
+    _s.returnAfterSettings = NO;
+    _s.closingTapTracking = NO;
+    _s.settingsTouchTracking = NO;
+    _s.tracking = NO;
+    _s.holdFired = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
-    self.touch.enabled = NO;
-    self.touch.enabled = !self.suspended;
-    [self.carrier.layer removeAllAnimations];
-    [self.legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
-    self.carrier.transform = CGAffineTransformIdentity;
+    _touch.enabled = NO;
+    _touch.enabled = !_s.suspended;
+    [_carrier.layer removeAllAnimations];
+    [_legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
+    _carrier.transform = CGAffineTransformIdentity;
     [self moveCarrierToCenter:[self parkedCenter]];
 }
-- (void)suspend {
-    self.suspended = YES;
-    self.opening = NO;
-    self.requestID++;
+- (void)suspendOverlay {
+    _s.suspended = YES;
+    _s.opening = NO;
+    _s.requestID++;
     [self cancelInteraction];
 }
-- (void)resume {
-    if (!self.window || !self.suspended) return;
-    self.suspended = NO;
-    self.touch.enabled = YES;
-    if (!self.settingsPanel) [self refreshEffectiveProfile];
-    else [self wake];
+- (void)resumeOverlay {
+    if (!self.window || !_s.suspended) return;
+    _s.suspended = NO;
+    _touch.enabled = YES;
+    if (!_settingsPanel) [self refreshEffectiveProfile];
+    else [self wakeOverlay];
 }
 - (void)checkRotation {
-    if (!self.window || self.suspended) return;
+    if (!self.window || _s.suspended) return;
     // A 180-degree flip can leave bounds and safeAreaInsets unchanged.
     // Re-evaluate the fixed-screen transform now and after UIKit settles.
-    NSUInteger generation = ++self.geometryGeneration;
+    NSUInteger generation = ++_s.geometryGeneration;
     __weak RTLCEdgeOverlay *weakOverlay = self;
     void (^refreshPosition)(void) = ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay.window || overlay.suspended || overlay.geometryGeneration != generation) return;
-        if (overlay.blockedDockSide != [overlay currentBlockedDockSide] ||
-            !CGRectEqualToRect(overlay.previousArea, [overlay safeMovementArea])) {
+        if (!overlay || !overlay.window || overlay->_s.suspended || overlay->_s.geometryGeneration != generation) return;
+        if (overlay->_s.blockedDockSide != [overlay currentBlockedDockSide] ||
+            !CGRectEqualToRect(overlay->_s.previousArea, [overlay safeMovementArea])) {
             [overlay setNeedsLayout];
             [overlay layoutIfNeeded];
         }
     };
     dispatch_async(dispatch_get_main_queue(), refreshPosition);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC),
-                   dispatch_get_main_queue(), refreshPosition);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), refreshPosition);
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
                         change:(NSDictionary<NSKeyValueChangeKey, id> *)change context:(void *)context {
-    if (context == &RTLCGeometryContext) {
-        [self checkRotation];
-        return;
-    }
+    if (context == &RTLCGeometryContext) { [self checkRotation]; return; }
     [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
-- (void)deviceOrientationChanged:(NSNotification *)note {
-    [self checkRotation];
-}
+- (void)deviceOrientationChanged:(NSNotification *)note { [self checkRotation]; }
 - (void)stopRotationUpdates {
-    self.geometryGeneration++;
-    [self.observedScene removeObserver:self forKeyPath:@"effectiveGeometry" context:&RTLCGeometryContext];
-    self.observedScene = nil;
-    if (self.observingDevice) {
+    _s.geometryGeneration++;
+    [_observedScene removeObserver:self forKeyPath:@"effectiveGeometry" context:&RTLCGeometryContext];
+    _observedScene = nil;
+    if (_s.observingDevice) {
         [NSNotificationCenter.defaultCenter removeObserver:self name:UIDeviceOrientationDidChangeNotification object:nil];
         [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
-        self.observingDevice = NO;
+        _s.observingDevice = NO;
     }
 }
-- (void)dealloc {
-    [self stopRotationUpdates];
-}
+- (void)dealloc { [self stopRotationUpdates]; }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [self stopRotationUpdates];
-    self.captureAttempted = NO;
+    _s.captureAttempted = NO;
     if (!self.window) {
-        [self suspend];
+        [self suspendOverlay];
         [self restorePlainAppearance];
         return;
     }
@@ -2146,64 +1847,58 @@ static char RTLCGeometryContext;
     // effectiveGeometry is KVO-observable since iOS 16; device notifications
     // and the delayed re-check in checkRotation remain as a fallback.
     if (@available(iOS 16.0, *)) {
-        self.observedScene = self.window.windowScene;
-        [self.observedScene addObserver:self forKeyPath:@"effectiveGeometry"
-                               options:0 context:&RTLCGeometryContext];
+        _observedScene = self.window.windowScene;
+        [_observedScene addObserver:self forKeyPath:@"effectiveGeometry" options:0 context:&RTLCGeometryContext];
     }
-    if (!self.observedScene) {
-        self.observingDevice = YES;
+    if (!_observedScene) {
+        _s.observingDevice = YES;
         [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceOrientationChanged:)
                                                   name:UIDeviceOrientationDidChangeNotification object:nil];
     }
-    self.suspended = YES;
-    [self resume];
+    _s.suspended = YES;
+    [self resumeOverlay];
 }
 - (int)landscapeCameraSide {
     CGRect bounds = self.bounds;
     if (CGRectGetWidth(bounds) <= CGRectGetHeight(bounds) ||
         self.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return 0;
-    // Physical screen top is independent of the user's grip and rotation lock.
     UIScreen *screen = self.window.windowScene.screen;
     if (!screen) return 0;
     id<UICoordinateSpace> fixed = screen.fixedCoordinateSpace;
-    CGPoint top = CGPointMake(CGRectGetMidX(fixed.bounds), CGRectGetMinY(fixed.bounds));
-    CGPoint local = [self convertPoint:top fromCoordinateSpace:fixed];
+    CGPoint local = [self convertPoint:CGPointMake(CGRectGetMidX(fixed.bounds), CGRectGetMinY(fixed.bounds))
+                   fromCoordinateSpace:fixed];
     if (fabs(local.x - CGRectGetMinX(bounds)) < 1) return -1;
     if (fabs(local.x - CGRectGetMaxX(bounds)) < 1) return 1;
     return 0;
 }
 - (int)currentBlockedDockSide {
-    if (!self.islandAvoidance) return 0;
+    if (!_s.islandAvoidance) return 0;
     UIEdgeInsets insets = self.safeAreaInsets;
     return RTLCBlockedDockSide([self landscapeCameraSide], insets.left, insets.right);
 }
-- (BOOL)visibleDockLeading {
-    return RTLCVisibleDockLeading(self.leading, self.blockedDockSide);
-}
+- (BOOL)visibleDockLeading { return RTLCVisibleDockLeading(_s.leading, _s.blockedDockSide); }
 - (void)resizeButton {
-    CGFloat width = RTLCFineSizeWidth(self.sizePercent), height = RTLCFineSizeHeight(self.sizePercent);
+    CGFloat width = RTLCFineSizeWidth((int)_s.sizePercent), height = RTLCFineSizeHeight((int)_s.sizePercent);
     CGRect bounds = CGRectMake(0, 0, width, height);
-    [UIView performWithoutAnimation:^{
-        self.carrier.bounds = bounds;
-        [self updateShadowGeometry];
-        [self moveCarrierToCenter:self.carrier.center];
-        if (self.legacyMaterial) {
-            self.legacyMaterial.bounds = bounds;
-            self.glass.frame = bounds;
-        }
-        if (self.captureField) {
-            self.captureField.frame = [self captureFieldFrame];
-            [self.captureField setNeedsLayout];
-            [self.captureField layoutIfNeeded];
-        } else {
-            (self.legacyMaterial ?: self.glass).frame = bounds;
-        }
-        if (!self.usesNativeGlass) {
-            self.glass.layer.cornerRadius = width / 2;
-        }
-    }];
-    if (self.captureCanvas) self.captureAttempted = NO;
+    BOOL was = RTLCBeginNoAnim();
+    _carrier.bounds = bounds;
+    [self updateShadowGeometry];
+    [self moveCarrierToCenter:_carrier.center];
+    if (_legacyMaterial) {
+        _legacyMaterial.bounds = bounds;
+        _glass.frame = bounds;
+    }
+    if (_captureField) {
+        _captureField.frame = [self captureFieldFrame];
+        [_captureField setNeedsLayout];
+        [_captureField layoutIfNeeded];
+    } else {
+        (_legacyMaterial ?: _glass).frame = bounds;
+    }
+    if (!_s.usesNativeGlass) _glass.layer.cornerRadius = width / 2;
+    RTLCEndNoAnim(was);
+    if (_captureCanvas) _s.captureAttempted = NO;
     [self setNeedsLayout];
 }
 - (CGRect)safeMovementArea {
@@ -2211,39 +1906,32 @@ static char RTLCGeometryContext;
     CGRect bounds = self.bounds;
     if (CGRectGetWidth(bounds) > CGRectGetHeight(bounds) &&
         self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
-        // UIKit can report the notch inset on both landscape edges. Convert
-        // the physical top of the display instead of guessing from device tilt.
         int camera = [self landscapeCameraSide];
         RTLCInsets margins = {insets.top, insets.left, insets.bottom, insets.right};
-        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), RTLCFineHitHeight(self.sizePercent), camera);
+        margins = RTLCLandscapeInsets(margins, CGRectGetHeight(bounds), RTLCFineHitHeight((int)_s.sizePercent), camera);
         margins.left -= RTLCIslandShift(insets.left, camera, true);
         margins.right -= RTLCIslandShift(insets.right, camera, false);
         insets = UIEdgeInsetsMake(margins.top, margins.left, margins.bottom, margins.right);
     }
     CGRect area = UIEdgeInsetsInsetRect(bounds, insets);
-    CGFloat insetX = MIN(edgeGap + RTLCFineSizeWidth(self.sizePercent) / 2, MAX(0, area.size.width / 2));
-    CGFloat insetY = MIN(RTLCFineHitHeight(self.sizePercent) / 2, MAX(0, area.size.height / 2));
+    CGFloat insetX = MIN(edgeGap + RTLCFineSizeWidth((int)_s.sizePercent) / 2, MAX(0, area.size.width / 2));
+    CGFloat insetY = MIN(RTLCFineHitHeight((int)_s.sizePercent) / 2, MAX(0, area.size.height / 2));
     return CGRectInset(area, insetX, insetY);
 }
 - (CGRect)movementAreaForSafeArea:(CGRect)safe {
     CGRect bounds = self.bounds;
     CGFloat height = CGRectGetHeight(bounds);
     if (height <= CGRectGetWidth(bounds) || CGRectIsEmpty(safe)) return safe;
-
-    // Landscape already accounts for the same band in RTLCLandscapeInsets.
-    CGFloat halfHit = RTLCFineHitHeight(self.sizePercent) / 2;
+    CGFloat halfHit = RTLCFineHitHeight((int)_s.sizePercent) / 2;
     CGFloat lo = MAX(CGRectGetMinY(safe), CGRectGetMinY(bounds) + 0.08 * height + halfHit);
     CGFloat hi = MIN(CGRectGetMaxY(safe), CGRectGetMinY(bounds) + 0.89 * height - halfHit);
-    if (lo > hi) return safe;
-    return CGRectMake(CGRectGetMinX(safe), lo, CGRectGetWidth(safe), hi - lo);
+    return lo > hi ? safe : CGRectMake(CGRectGetMinX(safe), lo, CGRectGetWidth(safe), hi - lo);
 }
 - (CGPoint)parkedCenter {
     CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
-    CGFloat fraction = self.blockedDockSide && isfinite(self.landscapeFraction)
-        ? self.landscapeFraction : self.fraction;
+    CGFloat fraction = _s.blockedDockSide && isfinite(_s.landscapeFraction) ? _s.landscapeFraction : _s.fraction;
     CGFloat y = RTLCDockY(fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
-    if (self.usesDefaultDockHeight && CGRectGetHeight(self.bounds) > CGRectGetWidth(self.bounds)) {
-        // Default follows the portrait reference, without changing the custom drag limits.
+    if (_s.usesDefaultDockHeight && CGRectGetHeight(self.bounds) > CGRectGetWidth(self.bounds)) {
         CGFloat reference = CGRectGetMinY(self.bounds) + 0.365 * CGRectGetHeight(self.bounds);
         y = bounded(reference, CGRectGetMinY(safe), CGRectGetMaxY(safe));
     }
@@ -2252,66 +1940,59 @@ static char RTLCGeometryContext;
 // Local rendering idea suggested by Decmoe47 (PR #3), referencing
 // yoxisem544/ScreenshotPreventing-iOS. No package or capture interception.
 - (void)reportCaptureStatus:(RTLCCaptureStatus)status {
-    if (self.captureStatus == status) return;
-    self.captureStatus = status;
-    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.viewControllers.firstObject;
-    if (panel) [panel updateCaptureStatus:status];
+    if (_s.captureStatus == status) return;
+    _s.captureStatus = status;
+    RTLCSettingsController *panel = (RTLCSettingsController *)_settingsPanel.viewControllers.firstObject;
+    [panel updateCaptureStatus:status];
 }
-
-// Leave room for the whole legacy shadow, including the inward offset,
-// and for any inset UIKit applies to the secure text canvas.
 - (CGRect)captureFieldFrame {
-    return self.legacyMaterial ? CGRectInset(self.carrier.bounds, -24, -24) : self.carrier.bounds;
+    return _legacyMaterial ? CGRectInset(_carrier.bounds, -24, -24) : _carrier.bounds;
 }
 - (void)restorePlainAppearance {
-    UIView *material = self.legacyMaterial ?: self.glass;
-    if (!self.captureField && material.superview == self.carrier) return;
-    [UIView performWithoutAnimation:^{
-        if (material.superview != self.carrier) [self.carrier addSubview:material];
-        material.frame = self.carrier.bounds;
-        [self.captureField removeFromSuperview];
-        self.captureCanvas = nil;
-        self.captureField = nil;
-    }];
+    UIView *material = _legacyMaterial ?: _glass;
+    if (!_captureField && material.superview == _carrier) return;
+    BOOL was = RTLCBeginNoAnim();
+    if (material.superview != _carrier) [_carrier addSubview:material];
+    material.frame = _carrier.bounds;
+    [_captureField removeFromSuperview];
+    _captureCanvas = nil;
+    _captureField = nil;
+    RTLCEndNoAnim(was);
 }
-
 - (BOOL)captureCanvas:(UIView *)canvas fitsRect:(CGRect *)placement {
-    if (!canvas || canvas.superview != self.captureField || canvas.window != self.window ||
-        canvas.hidden || canvas.alpha < 0.99 || !self.captureField.isSecureTextEntry) return NO;
-    CGRect box = [canvas convertRect:self.carrier.bounds fromView:self.carrier];
+    if (!canvas || canvas.superview != _captureField || canvas.window != self.window ||
+        canvas.hidden || canvas.alpha < 0.99 || !_captureField.isSecureTextEntry) return NO;
+    CGRect box = [canvas convertRect:_carrier.bounds fromView:_carrier];
     CGRect rect = canvas.bounds;
-    // Validate room for the shadow as well as the face. If unavailable,
-    // keep the normal full appearance and report that hiding failed.
-    CGRect required = self.legacyMaterial ? CGRectInset(box, -12, -12) : box;
+    CGRect required = _legacyMaterial ? CGRectInset(box, -12, -12) : box;
     if (!RTLCCaptureFits(CGRectGetMinX(rect), CGRectGetMinY(rect), CGRectGetWidth(rect),
                          CGRectGetHeight(rect), CGRectGetMinX(required), CGRectGetMinY(required),
                          CGRectGetWidth(required), CGRectGetHeight(required))) return NO;
     if (placement) *placement = box;
     return YES;
 }
-
 - (void)refreshCaptureLayer {
-    if (!self.captureRequested || !self.window) {
+    if (!_s.captureRequested || !self.window) {
         [self restorePlainAppearance];
-        [self reportCaptureStatus:self.captureRequested ? RTLCCaptureUnavailable : RTLCCaptureOff];
+        [self reportCaptureStatus:_s.captureRequested ? RTLCCaptureUnavailable : RTLCCaptureOff];
         return;
     }
-    if (self.tracking || self.suspended) return;
+    if (_s.tracking || _s.suspended) return;
 
     CGRect placement;
-    UIView *material = self.legacyMaterial ?: self.glass;
-    UIView *canvas = self.captureCanvas;
+    UIView *material = _legacyMaterial ?: _glass;
+    UIView *canvas = _captureCanvas;
     if (canvas && material.superview == canvas && [self captureCanvas:canvas fitsRect:&placement]) {
         if (!CGRectEqualToRect(material.frame, placement)) material.frame = placement;
         return;
     }
     [self restorePlainAppearance];
-    if (self.captureAttempted) {
+    if (_s.captureAttempted) {
         [self reportCaptureStatus:RTLCCaptureUnavailable];
         return;
     }
 
-    self.captureAttempted = YES;
+    _s.captureAttempted = YES;
     BOOL mounted = NO;
     @try {
         RTLCCaptureField *field = [[RTLCCaptureField alloc] initWithFrame:[self captureFieldFrame]];
@@ -2321,8 +2002,8 @@ static char RTLCGeometryContext;
         field.userInteractionEnabled = NO;
         field.accessibilityElementsHidden = YES;
         field.secureTextEntry = YES;
-        self.captureField = field;
-        [self.carrier insertSubview:field belowSubview:material];
+        _captureField = field;
+        [_carrier insertSubview:field belowSubview:material];
         [field setNeedsLayout];
         [field layoutIfNeeded];
 
@@ -2333,7 +2014,7 @@ static char RTLCGeometryContext;
                 [candidate addSubview:material];
                 material.frame = placement;
             }];
-            self.captureCanvas = candidate;
+            _captureCanvas = candidate;
             mounted = YES;
             break;
         }
@@ -2343,588 +2024,523 @@ static char RTLCGeometryContext;
     if (!mounted) [self restorePlainAppearance];
     [self reportCaptureStatus:mounted ? RTLCCaptureLayerReady : RTLCCaptureUnavailable];
 }
-
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (self.captureRequested) [self refreshCaptureLayer];
+    if (_s.captureRequested) [self refreshCaptureLayer];
     CGRect area = [self safeMovementArea];
     // Old builds stored a safe-area ratio. Recover previous portrait endpoints
     // on a matching layout, without reinterpreting arbitrary landscape values.
-    if (self.legacyHeight && self.window && !self.tracking &&
+    if (_s.legacyHeight && self.window && !_s.tracking &&
         CGRectGetHeight(self.bounds) > CGRectGetWidth(self.bounds)) {
         CGRect band = [self movementAreaForSafeArea:area];
-        CGFloat oldY = RTLCDockY(self.fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
+        CGFloat oldY = RTLCDockY(_s.fraction, CGRectGetMinY(area), CGRectGetMaxY(area));
         if (CGRectGetHeight(band) > 0 &&
             (fabs(oldY - CGRectGetMinY(band)) < 0.5 || fabs(oldY - CGRectGetMaxY(band)) < 0.5)) {
-            self.fraction = oldY < CGRectGetMidY(band) ? 0 : 1;
-            self.legacyHeight = NO;
-            [self persistProfilePatch:@{RTLCHeightKey: @(self.fraction)}];
+            _s.fraction = oldY < CGRectGetMidY(band) ? 0 : 1;
+            _s.legacyHeight = NO;
+            [self persistProfilePatch:@{RTLCKey(RTLCKeyHeight): @(_s.fraction)}];
         }
     }
     int blocked = [self currentBlockedDockSide];
-    if (!blocked) self.landscapeFraction = NAN;
-    if (blocked != self.blockedDockSide || !CGRectEqualToRect(area, self.previousArea)) {
-        self.blockedDockSide = blocked;
-        self.previousArea = area;
+    if (!blocked) _s.landscapeFraction = NAN;
+    if (blocked != _s.blockedDockSide || !CGRectEqualToRect(area, _s.previousArea)) {
+        _s.blockedDockSide = blocked;
+        _s.previousArea = area;
         [self cancelInteraction];
-        [self wake];
+        [self wakeOverlay];
     }
-    [self moveCarrierToCenter:self.tracking ? self.carrier.center : [self parkedCenter]];
+    [self moveCarrierToCenter:_s.tracking ? _carrier.center : [self parkedCenter]];
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
     [self setNeedsLayout];
 }
 - (CGRect)targetAround:(CGPoint)center {
-    CGFloat hitWidth = RTLCFineHitWidth(self.sizePercent);
-    CGFloat offset = [self visibleDockLeading] ? edgeGap + RTLCFineSizeWidth(self.sizePercent) / 2 : hitWidth - edgeGap - RTLCFineSizeWidth(self.sizePercent) / 2;
-    return CGRectMake(center.x - offset, center.y - RTLCFineHitHeight(self.sizePercent) / 2, hitWidth, RTLCFineHitHeight(self.sizePercent));
+    CGFloat hitWidth = RTLCFineHitWidth((int)_s.sizePercent);
+    CGFloat offset = [self visibleDockLeading]
+        ? edgeGap + RTLCFineSizeWidth((int)_s.sizePercent) / 2
+        : hitWidth - edgeGap - RTLCFineSizeWidth((int)_s.sizePercent) / 2;
+    return CGRectMake(center.x - offset, center.y - RTLCFineHitHeight((int)_s.sizePercent) / 2,
+                      hitWidth, RTLCFineHitHeight((int)_s.sizePercent));
 }
 - (BOOL)settingsHasActiveSubpanel {
-    UINavigationController *nav = self.settingsPanel;
+    UINavigationController *nav = _settingsPanel;
     return nav && (nav.viewControllers.count > 1 || nav.presentedViewController || nav.topViewController.presentedViewController);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self.failureAlert || self.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
-    if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return nil;
-    CALayer *presentation = self.carrier.layer.presentationLayer;
-    CGPoint center = presentation ? presentation.position : self.carrier.center;
+    if (_failureAlert || _s.suspended || self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
+    if (_s.returnAfterSettings || [self settingsHasActiveSubpanel]) return nil;
+    CALayer *presentation = _carrier.layer.presentationLayer;
+    CGPoint center = presentation ? presentation.position : _carrier.center;
     if (!CGRectContainsPoint([self targetAround:center], point)) return nil;
     // Route the extended hit area through the real glass responder as well.
-    CGPoint local = [self.glass convertPoint:point fromView:self];
-    return [self.glass hitTest:local withEvent:event] ?: self.glass;
+    CGPoint local = [_glass convertPoint:point fromView:self];
+    return [_glass hitTest:local withEvent:event] ?: _glass;
 }
 - (CGRect)accessibilityFrame {
-    return UIAccessibilityConvertFrameToScreenCoordinates([self targetAround:self.carrier.center], self);
+    return UIAccessibilityConvertFrameToScreenCoordinates([self targetAround:_carrier.center], self);
 }
-- (void)updateSettingsAccessibilityHint {
-    self.accessibilityHint = RTLCText(@"激活后返回；可通过辅助功能操作打开侧键设置。",
-            @"Activate to return. Use the accessibility action to open edge button settings.",
-            @"啟用即可返回。可透過輔助使用動作開啟側鍵設定。",
-            @"実行すると戻ります。アクセシビリティアクションからサイドボタンの設定を開けます。",
-            @"활성화하면 돌아갑니다. 손쉬운 사용 동작으로 사이드 버튼 설정을 열 수 있습니다.");
-}
+- (void)updateSettingsAccessibilityHint { self.accessibilityHint = RTLCText(RTLC_S_A11Y_HINT); }
 - (BOOL)accessibilityActivate {
-    if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return NO;
-    [self returnToLC];
+    if (_s.returnAfterSettings || [self settingsHasActiveSubpanel]) return NO;
+    [self returnToLCWithFeedback:YES];
     return YES;
 }
-- (BOOL)accessSettings:(UIAccessibilityCustomAction *)action { return [self openSettings]; }
-
+- (BOOL)accessSettings:(UIAccessibilityCustomAction *)action { return [self openSettingsWithFeedback:NO]; }
 - (BOOL)settingsAppearanceTracking {
-    RTLCSettingsController *panel = (RTLCSettingsController *)self.settingsPanel.viewControllers.firstObject;
-    return panel.appearanceTracking;
+    RTLCSettingsController *panel = (RTLCSettingsController *)_settingsPanel.viewControllers.firstObject;
+    return panel != nil && panel->_s.appearanceTracking;
 }
-- (void)wake {
-    if (self.suspended || !self.window) return;
+- (void)wakeOverlay {
+    if (_s.suspended || !self.window) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rest) object:nil];
-    NSInteger idle = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent);
-    CGFloat opacity = (self.settingsPanel && self.previewIdle && !self.tracking ? idle : self.activePercent) / 100.0;
+    NSInteger idle = RTLCEffectiveIdle((int)_s.activePercent, (int)_s.idlePercent);
+    CGFloat opacity = (_settingsPanel && _s.previewIdle && !_s.tracking ? idle : _s.activePercent) / 100.0;
     void (^apply)(void) = ^{
-        if (!self.tracking && !CGAffineTransformIsIdentity(self.carrier.transform))
-            self.carrier.transform = CGAffineTransformIdentity;
-        if (fabs(self.carrier.alpha - opacity) > 0.0001) self.carrier.alpha = opacity;
+        if (!self->_s.tracking && !CGAffineTransformIsIdentity(self->_carrier.transform))
+            self->_carrier.transform = CGAffineTransformIdentity;
+        if (fabs(self->_carrier.alpha - opacity) > 0.0001) self->_carrier.alpha = opacity;
     };
-    if (self.settingsPanel || UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
+    if (_settingsPanel || UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
     else [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:apply completion:nil];
-    if (!self.tracking && ![self settingsAppearanceTracking] && (self.idleRetraction || idle < self.activePercent)) {
-        NSTimeInterval delay = (self.idleRetraction ? self.idleDelay : RTLCTimingDefault(RTLCTimingIdle)) / 100.0;
+    if (!_s.tracking && ![self settingsAppearanceTracking] && (_s.idleRetraction || idle < _s.activePercent)) {
+        NSTimeInterval delay = (_s.idleRetraction ? _s.idleDelay : RTLCTimingDefault(RTLCTimingIdle)) / 100.0;
         [self performSelector:@selector(rest) withObject:nil afterDelay:delay];
     }
 }
 - (void)rest {
-    if ([self settingsAppearanceTracking] || self.tracking || self.suspended || !self.window || UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
-        || UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
+    if ([self settingsAppearanceTracking] || _s.tracking || _s.suspended || !self.window ||
+        UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ||
+        UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled()) return;
     BOOL leading = [self visibleDockLeading];
     void (^apply)(void) = ^{
-        self.carrier.alpha = RTLCEffectiveIdle((int)self.activePercent, (int)self.idlePercent) / 100.0;
-        if (!self.idleRetraction) return;
-        // Transform only the visual layer. The center and hit rectangle stay put.
-        CGRect face = CGRectMake(self.carrier.center.x - CGRectGetWidth(self.carrier.bounds) / 2, 0,
-                                 CGRectGetWidth(self.carrier.bounds), 0);
-        CGFloat exposed = leading ? CGRectGetMaxX(face) - CGRectGetMinX(self.bounds)
-                                  : CGRectGetMaxX(self.bounds) - CGRectGetMinX(face);
-        // Keep the same visible-width fraction at every size. The 3pt dock
-        // gap is not part of the capsule width: first close the gap, then
-        // conceal 0, 1/3 or 2/3 of the face. Preserve the minimum visible
-        // fraction and do not cross extra host safe-area margins.
-        CGFloat width = CGRectGetWidth(face);
-        CGFloat fraction = (3.0 - self.idleDepth) / 3.0;
+        self->_carrier.alpha = RTLCEffectiveIdle((int)self->_s.activePercent, (int)self->_s.idlePercent) / 100.0;
+        if (!self->_s.idleRetraction) return;
+        CGFloat width = CGRectGetWidth(self->_carrier.bounds);
+        CGFloat minX = self->_carrier.center.x - width / 2;
+        CGFloat exposed = leading ? (minX + width) - CGRectGetMinX(self.bounds)
+                                  : CGRectGetMaxX(self.bounds) - minX;
+        CGFloat fraction = (3.0 - self->_s.idleDepth) / 3.0;
         CGFloat desiredOffset = edgeGap + width * (1.0 - fraction);
         CGFloat offset = MIN(desiredOffset, MAX(0, exposed - width * fraction));
-        self.carrier.transform = CGAffineTransformMakeTranslation(leading ? -offset : offset, 0);
+        self->_carrier.transform = CGAffineTransformMakeTranslation(leading ? -offset : offset, 0);
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:apply];
     else [UIView animateWithDuration:0.6 delay:0 options:animationOptions animations:apply completion:nil];
 }
-- (void)pressIn {
+- (void)animateScaleX:(CGFloat)sx y:(CGFloat)sy duration:(NSTimeInterval)duration extra:(UIViewAnimationOptions)extra {
     if (UIAccessibilityIsReduceMotionEnabled()) return;
-    [UIView animateWithDuration:0.12 delay:0 options:animationOptions | UIViewAnimationOptionCurveEaseOut animations:^{
-        self.carrier.transform = CGAffineTransformMakeScale(1.10, 0.97);
+    [UIView animateWithDuration:duration delay:0 options:animationOptions | extra animations:^{
+        self->_carrier.transform = CGAffineTransformMakeScale(sx, sy);
     } completion:nil];
 }
 - (void)holdDeadline {
-    if (self.tracking && !self.suspended && [self.touch unlock]) [self fireHoldFeedback];
+    if (_s.tracking && !_s.suspended && _touch &&
+        RTLCUnlock(&_touch->_input, _touch->_input.start + _touch->_input.holdDuration))
+        [self fireHoldFeedback];
 }
 - (void)settingsDeadline {
-    if (self.doubleTapSettings || !self.tracking || self.suspended || !isActiveWindow(self.window) ||
-        self.settingsClosing || self.returnAfterSettings || [self settingsHasActiveSubpanel] || self.opening || self.failureAlert) return;
-    RTLCGesture g = self.touch.input;
-    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
-    if ([self.touch armSettingsInside:inside]) [self.settingsFeedback selectionChanged];
+    if (_s.doubleTapSettings || !_s.tracking || _s.suspended || !isActiveWindow(self.window) ||
+        _s.settingsClosing || _s.returnAfterSettings || [self settingsHasActiveSubpanel] ||
+        _s.opening || _failureAlert || !_touch) return;
+    RTLCGesture *g = &_touch->_input;
+    BOOL inside = CGRectContainsPoint([self targetAround:_s.startCenter], CGPointMake(g->x, g->y));
+    if (RTLCArmSettings(g, g->start + g->settingsDuration, inside)) [_settingsFeedback selectionChanged];
 }
 - (void)fireHoldFeedback {
-    if (!self.tracking || self.holdFired || !self.window) return;
-    self.holdFired = YES;
-    [self.holdFeedback impactOccurred];
-    if (!self.doubleTapSettings && !self.touch.input.settingsMoved) [self.settingsFeedback prepare];
-    if (!UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:0.14 delay:0 options:animationOptions animations:^{
-            self.carrier.transform = CGAffineTransformMakeScale(1.18, 1.03);
-        } completion:nil];
-    }
+    if (!_s.tracking || _s.holdFired || !self.window) return;
+    _s.holdFired = YES;
+    [_holdFeedback impactOccurred];
+    if (!_s.doubleTapSettings && _touch && !_touch->_input.settingsMoved) [_settingsFeedback prepare];
+    [self animateScaleX:1.18 y:1.03 duration:0.14 extra:0];
 }
 - (void)settleWithVelocity:(CGPoint)v {
     CGPoint destination = [self parkedCenter];
-    CGPoint p = self.carrier.center;
+    CGPoint p = _carrier.center;
     CGFloat initial = RTLCSpringSpeed(destination.x - p.x, destination.y - p.y, v.x, v.y);
     void (^layout)(void) = ^{
-        self.carrier.transform = CGAffineTransformIdentity;
+        self->_carrier.transform = CGAffineTransformIdentity;
         [self moveCarrierToCenter:destination];
     };
     if (UIAccessibilityIsReduceMotionEnabled()) [UIView performWithoutAnimation:layout];
     else [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:initial
                              options:animationOptions animations:layout completion:nil];
-    [self wake];
+    [self wakeOverlay];
 }
-- (void)drag:(RTLCGesture)g {
+- (void)dragGesture:(RTLCGesture)g {
     CGRect area = [self safeMovementArea];
     double dx = g.x - g.anchorX, dy = g.y - g.anchorY;
     double k = RTLCDragScale(dx, dy);
     BOOL reduce = UIAccessibilityIsReduceMotionEnabled();
     CGPoint p = CGPointMake(
-        RTLCRubber(self.startCenter.x + dx*k, CGRectGetMinX(area), CGRectGetMaxX(area), reduce ? 0 : 5),
-        RTLCRubber(self.startCenter.y + dy*k, CGRectGetMinY(area), CGRectGetMaxY(area), reduce ? 0 : 15));
+        RTLCRubber(_s.startCenter.x + dx * k, CGRectGetMinX(area), CGRectGetMaxX(area), reduce ? 0 : 5),
+        RTLCRubber(_s.startCenter.y + dy * k, CGRectGetMinY(area), CGRectGetMaxY(area), reduce ? 0 : 15));
     RTLCStretch scale = RTLCDragStretch(g.vx, g.vy);
     // Follow the finger directly; per-move animations pile up on ProMotion displays.
-    [UIView performWithoutAnimation:^{
-        // A previous spring/hold/relax animation must not continue to pull
-        // the presentation geometry away from the finger-driven model.
-        [self.carrier.layer removeAnimationForKey:@"position"];
-        [self.carrier.layer removeAnimationForKey:@"transform"];
-        [self.legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
-        [self moveCarrierToCenter:p];
-        if (!reduce) self.carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
-    }];
+    BOOL was = RTLCBeginNoAnim();
+    [_carrier.layer removeAnimationForKey:@"position"];
+    [_carrier.layer removeAnimationForKey:@"transform"];
+    [_legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
+    [self moveCarrierToCenter:p];
+    if (!reduce) _carrier.transform = CGAffineTransformMakeScale(scale.x, scale.y);
+    RTLCEndNoAnim(was);
     if (reduce) return;
     // Relax if the finger stops without lifting.
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(relax) object:nil];
     [self performSelector:@selector(relax) withObject:nil afterDelay:0.09 inModes:@[NSRunLoopCommonModes]];
 }
 - (void)relax {
-    if (!self.tracking || !self.holdFired || UIAccessibilityIsReduceMotionEnabled()) return;
-    [UIView animateWithDuration:0.15 delay:0 options:animationOptions animations:^{
-        self.carrier.transform = CGAffineTransformMakeScale(1.18, 1.03);
-    } completion:nil];
+    if (!_s.tracking || !_s.holdFired) return;
+    [self animateScaleX:1.18 y:1.03 duration:0.15 extra:0];
 }
-- (void)dock:(CGPoint)v {
+- (void)dockWithVelocity:(CGPoint)v {
     CGRect safe = [self safeMovementArea], area = [self movementAreaForSafeArea:safe];
-    CGPoint p = self.carrier.center;
-    if (self.blockedDockSide) {
-        // Drag freely, but park on the unobstructed edge. Keep portrait defaults intact.
+    CGPoint p = _carrier.center;
+    if (_s.blockedDockSide) {
         if (CGRectGetHeight(area) > 0) {
             double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
-            self.landscapeFraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
+            _s.landscapeFraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
         }
         return;
     }
     double projectedX = RTLCProjected(p.x, v.x, CGRectGetWidth(safe), true);
-    self.leading = projectedX < CGRectGetMidX(self.bounds);
+    _s.leading = projectedX < CGRectGetMidX(self.bounds);
     if (CGRectGetHeight(area) > 0) {
         double y = RTLCProjected(p.y, v.y, CGRectGetHeight(area), false);
-        self.fraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
-        self.legacyHeight = NO;
-        self.usesDefaultDockHeight = NO;
+        _s.fraction = RTLCDockFraction(y, CGRectGetMinY(area), CGRectGetMaxY(area));
+        _s.legacyHeight = NO;
+        _s.usesDefaultDockHeight = NO;
     }
-    NSMutableDictionary *position = [@{RTLCSideKey: @(self.leading)} mutableCopy];
-    if (CGRectGetHeight(area) > 0) position[RTLCHeightKey] = @(self.fraction);
+    NSMutableDictionary *position = [@{RTLCKey(RTLCKeySide): @(_s.leading)} mutableCopy];
+    if (CGRectGetHeight(area) > 0) position[RTLCKey(RTLCKeyHeight)] = @(_s.fraction);
     [self persistProfilePatch:position];
 }
 - (void)clearPendingTap {
-    self.waitingTapDeadline = 0;
-    self.completingSettingsDoubleTap = NO;
+    _s.waitingTapDeadline = 0;
+    _s.completingSettingsDoubleTap = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishSingleTap) object:nil];
 }
 - (void)finishSingleTap {
-    if (!self.waitingTapDeadline) return;
+    if (!_s.waitingTapDeadline) return;
     [self clearPendingTap];
-    if (!self.tracking && isActiveWindow(self.window)) [self returnToLC];
+    if (!_s.tracking && isActiveWindow(self.window)) [self returnToLCWithFeedback:YES];
 }
 - (void)onTouch:(RTLCEdgeTouch *)touch {
-    if (self.suspended || !self.window) return;
-    RTLCGesture g = touch.input;
-    if (touch.state == UIGestureRecognizerStateBegan && self.settingsPanel && self.settingsClosing) {
-        if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
-        self.closingTapTracking = YES;
-        CALayer *shown = self.carrier.layer.presentationLayer;
-        self.startCenter = shown ? shown.position : self.carrier.center;
-        [self.tapFeedback prepare];
-        [self pressIn];
+    if (_s.suspended || !self.window || !touch) return;
+    RTLCGesture g = touch->_input;
+    if (touch.state == UIGestureRecognizerStateBegan && _settingsPanel && _s.settingsClosing) {
+        if (_s.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
+        _s.closingTapTracking = YES;
+        CALayer *shown = _carrier.layer.presentationLayer;
+        _s.startCenter = shown ? shown.position : _carrier.center;
+        [_tapFeedback prepare];
+        [self animateScaleX:1.10 y:0.97 duration:0.12 extra:UIViewAnimationOptionCurveEaseOut];
         return;
     }
-    if (self.closingTapTracking) {
+    if (_s.closingTapTracking) {
         if (touch.state == UIGestureRecognizerStateChanged) return;
-        self.closingTapTracking = NO;
+        _s.closingTapTracking = NO;
         BOOL ended = touch.state == UIGestureRecognizerStateEnded;
-        BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
+        BOOL inside = CGRectContainsPoint([self targetAround:_s.startCenter], CGPointMake(g.x, g.y));
         [self settleWithVelocity:CGPointZero];
         if (RTLCRelease(&g, ended, inside) != RTLCReleaseActivate || g.settingsMoved) return;
-        // During the committed dismissal this is a single queued return, not a
-        // second settings gesture. Give feedback now and perform the action once.
-        [self.tapFeedback impactOccurred];
-        if (self.settingsPanel && self.settingsClosing) self.returnAfterSettings = YES;
-        else if (!self.settingsPanel && isActiveWindow(self.window)) [self returnToLCWithFeedback:NO];
+        [_tapFeedback impactOccurred];
+        if (_settingsPanel && _s.settingsClosing) _s.returnAfterSettings = YES;
+        else if (!_settingsPanel && isActiveWindow(self.window)) [self returnToLCWithFeedback:NO];
         return;
     }
     if (touch.state == UIGestureRecognizerStateBegan) {
-        if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
-        self.settingsTouchTracking = self.settingsPanel != nil;
-        if (self.settingsPanel) {
-            self.previewIdle = NO;
-            ((RTLCSettingsController *)self.settingsPanel.viewControllers.firstObject).previewIdle = NO;
+        if (_s.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
+        _s.settingsTouchTracking = _settingsPanel != nil;
+        if (_settingsPanel) {
+            _s.previewIdle = NO;
+            RTLCSettingsController *panel = (RTLCSettingsController *)_settingsPanel.viewControllers.firstObject;
+            if (panel) panel->_s.previewIdle = NO;
         }
-        BOOL second = RTLCSecondTapBeginsWithInterval(self.waitingTapDeadline, g.start, self.settingsDouble / 100.0);
-        g.settingsDuration = self.settingsHold / 100.0;
-        g.holdDuration = self.dragHold / 100.0;
-        touch.input = g;
+        BOOL second = RTLCSecondTapBeginsWithInterval(_s.waitingTapDeadline, g.start, _s.settingsDouble / 100.0);
+        g.settingsDuration = _s.settingsHold / 100.0;
+        g.holdDuration = _s.dragHold / 100.0;
+        touch->_input = g;
         [self clearPendingTap];
-        self.completingSettingsDoubleTap = self.doubleTapSettings && second;
-        self.tracking = YES;
-        self.holdFired = NO;
-        [self.holdFeedback prepare];
-        [self.tapFeedback prepare];
-        [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:g.holdDuration
-                      inModes:@[NSRunLoopCommonModes]];
-        if (!self.doubleTapSettings) [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration
-                      inModes:@[NSRunLoopCommonModes]];
-        CALayer *shown = self.carrier.layer.presentationLayer;
+        _s.completingSettingsDoubleTap = _s.doubleTapSettings && second;
+        _s.tracking = YES;
+        _s.holdFired = NO;
+        [_holdFeedback prepare];
+        [_tapFeedback prepare];
+        [self performSelector:@selector(holdDeadline) withObject:nil afterDelay:g.holdDuration inModes:@[NSRunLoopCommonModes]];
+        if (!_s.doubleTapSettings)
+            [self performSelector:@selector(settingsDeadline) withObject:nil afterDelay:g.settingsDuration inModes:@[NSRunLoopCommonModes]];
+        CALayer *shown = _carrier.layer.presentationLayer;
         if (shown) {
             CGPoint point = shown.position;
-            [self.carrier.layer removeAnimationForKey:@"position"];
-            [self.legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
+            [_carrier.layer removeAnimationForKey:@"position"];
+            [_legacyMaterial.layer removeAnimationForKey:@"shadowOffset"];
             [self moveCarrierToCenter:point];
         }
-        self.startCenter = self.carrier.center;
-        [self wake];
-        [self pressIn];
+        _s.startCenter = _carrier.center;
+        [self wakeOverlay];
+        [self animateScaleX:1.10 y:0.97 duration:0.12 extra:UIViewAnimationOptionCurveEaseOut];
         return;
     }
-    if (!self.tracking) return;
+    if (!_s.tracking) return;
     BOOL ended = touch.state == UIGestureRecognizerStateEnded;
     BOOL changed = touch.state == UIGestureRecognizerStateChanged;
     if (g.cancelled || g.unlocked || !changed)
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(holdDeadline) object:nil];
-    BOOL inside = CGRectContainsPoint([self targetAround:self.startCenter], CGPointMake(g.x, g.y));
-    if (!inside) [touch disqualifySettings];
+    BOOL inside = CGRectContainsPoint([self targetAround:_s.startCenter], CGPointMake(g.x, g.y));
+    if (!inside) touch->_input.settingsMoved = true;
     if (g.cancelled || g.dragged || g.settingsMoved || !inside || !changed)
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(settingsDeadline) object:nil];
     if (ended || changed) {
-        if (g.unlocked && !self.holdFired) [self fireHoldFeedback];
-        if (g.dragged) [self drag:g];
+        if (g.unlocked && !_s.holdFired) [self fireHoldFeedback];
+        if (g.dragged) [self dragGesture:g];
     }
     if (changed) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(relax) object:nil];
     RTLCReleaseAction action = RTLCRelease(&g, ended, inside);
-    self.tracking = NO;
+    _s.tracking = NO;
     CGPoint v = CGPointZero;
     if (action == RTLCReleaseDock) {
         if (!UIAccessibilityIsReduceMotionEnabled()) v = CGPointMake(g.vx, g.vy);
-        [self dock:v];
+        [self dockWithVelocity:v];
     }
     [self settleWithVelocity:v];
-    BOOL second = self.completingSettingsDoubleTap;
-    BOOL beganInSettings = self.settingsTouchTracking;
-    self.settingsTouchTracking = NO;
-    self.completingSettingsDoubleTap = NO;
+    BOOL second = _s.completingSettingsDoubleTap;
+    BOOL beganInSettings = _s.settingsTouchTracking;
+    _s.settingsTouchTracking = NO;
+    _s.completingSettingsDoubleTap = NO;
     if (action == RTLCReleaseActivate) {
-        if (!self.doubleTapSettings) [self returnToLC];
+        if (!_s.doubleTapSettings) [self returnToLCWithFeedback:YES];
         else if (second) {
-            if (beganInSettings && !self.settingsPanel) [self.settingsFeedback selectionChanged];
+            if (beganInSettings && !_settingsPanel) [_settingsFeedback selectionChanged];
             else [self openSettingsWithFeedback:YES];
+        } else {
+            [_settingsFeedback prepare];
+            NSTimeInterval interval = _s.settingsDouble / 100.0;
+            _s.waitingTapDeadline = g.time + interval;
+            [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:interval inModes:@[NSRunLoopCommonModes]];
         }
-        else {
-            [self.settingsFeedback prepare];
-            NSTimeInterval interval = self.settingsDouble / 100.0;
-            self.waitingTapDeadline = g.time + interval;
-            [self performSelector:@selector(finishSingleTap) withObject:nil afterDelay:interval
-                          inModes:@[NSRunLoopCommonModes]];
-        }
-    } else if (action == RTLCReleaseSettings && !self.doubleTapSettings) {
-        // The long-hold haptic was already delivered at the settings deadline.
-        if (!beganInSettings && !self.settingsPanel) [self openSettings];
+    } else if (action == RTLCReleaseSettings && !_s.doubleTapSettings) {
+        if (!beganInSettings && !_settingsPanel) [self openSettingsWithFeedback:NO];
     }
 }
-- (BOOL)openSettings { return [self openSettingsWithFeedback:NO]; }
+- (void)panelWillCloseWithGeneration:(NSUInteger)generation {
+    if (_s.settingsGeneration == generation) _s.settingsClosing = YES;
+}
+- (void)panelDidDismissWithGeneration:(NSUInteger)generation {
+    if (_s.settingsGeneration != generation) return;
+    _s.settingsGeneration++;
+    BOOL queuedReturn = _s.returnAfterSettings;
+    _settingsPanel = nil;
+    _s.settingsClosing = NO;
+    _s.returnAfterSettings = NO;
+    _s.previewIdle = NO;
+    [self refreshEffectiveProfile];
+    if (queuedReturn && !_s.suspended && isActiveWindow(self.window))
+        [self returnToLCWithFeedback:NO];
+}
+- (void)panelDidChangeSettingsGesture:(BOOL)doubleTap {
+    if (_s.doubleTapSettings == doubleTap) return;
+    [self clearPendingTap];
+    _s.doubleTapSettings = doubleTap;
+    [self persistProfilePatch:@{RTLCKey(RTLCKeySettingsGesture): @(doubleTap)}];
+}
+- (void)panelDidChangeIdleDepth:(NSInteger)depth {
+    [self persistProfilePatch:@{RTLCKey(RTLCKeyIdleDepth): @(depth)}];
+    _s.idleDepth = depth;
+    [self wakeOverlay];
+}
+- (void)panelDidChangeTiming:(RTLCTimingKind)kind value:(NSInteger)value {
+    static const uint8_t timingKeys[4] = {
+        RTLCKeyIdleDelay, RTLCKeySettingsHold, RTLCKeySettingsDouble, RTLCKeyDragHold
+    };
+    if (kind == RTLCTimingIdle) _s.idleDelay = value;
+    else if (kind == RTLCTimingDrag) _s.dragHold = value;
+    else if (kind == RTLCTimingHold) _s.settingsHold = value;
+    else { [self clearPendingTap]; _s.settingsDouble = value; }
+    [self persistProfilePatch:@{RTLCKey(timingKeys[kind]): @(value)}];
+    if (kind == RTLCTimingIdle) [self wakeOverlay];
+}
+- (BOOL)panel:(RTLCSettingsController *)panel didChangeSharing:(BOOL)globalSwitch enabled:(BOOL)enabled {
+    if (!panel) return NO;
+    NSString *appID = _sharedAppID;
+    BOOL saved = RTLCSharedWrite(_sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+        return globalSwitch ? RTLCSharedSetEnabled(shared, enabled)
+                            : RTLCSharedSetExcluded(shared, appID, enabled);
+    });
+    if (!saved) return NO;
+    BOOL wasSharing = panel->_s.sharingEnabled, idleWasOn = panel->_s.idleRetraction;
+    _s.previewIdle = NO;
+    panel->_s.followingActiveSlider = NO;
+    [self applyProfileToPanel:panel state:[self refreshEffectiveProfile]];
+    [panel refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:NO];
+    return YES;
+}
+- (BOOL)panel:(RTLCSettingsController *)panel didSyncUsingGlobal:(BOOL)usingGlobal {
+    if (!panel || !panel->_s.sharingAvailable) return NO;
+    BOOL saved;
+    if (usingGlobal) {
+        NSDictionary *shared = RTLCSharedRead(_sharedProfileURL);
+        saved = RTLCCopySharedToLocal(shared, _sharedAppID, NSUserDefaults.standardUserDefaults, RTLCProfileKeys());
+    } else {
+        NSDictionary *local = RTLCLocalProfile();
+        NSString *appID = _sharedAppID;
+        saved = RTLCSharedWrite(_sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+            return RTLCSharedReplaceFromLocal(shared, appID, local);
+        });
+    }
+    if (saved && !panel->_s.sharingHasProfile) {
+        panel->_s.sharingHasProfile = YES;
+        [panel refreshVisibleProfileAfterSharing:panel->_s.sharingEnabled idleWasOn:panel->_s.idleRetraction resetting:NO];
+    }
+    return saved;
+}
+- (BOOL)panel:(RTLCSettingsController *)panel didResetScope:(RTLCResetScope)scope {
+    NSArray<NSString *> *keys = RTLCKeysForReset(scope);
+    if (!panel || !keys.count) return NO;
+    if (scope == RTLCResetAll) {
+        if (_sharedProfileURL &&
+            (panel->_s.sharingEnabled || [NSFileManager.defaultManager fileExistsAtPath:_sharedProfileURL.path]) &&
+            !RTLCSharedWrite(_sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
+                [shared removeAllObjects];
+                return YES;
+            })) return NO;
+        for (NSString *key in keys) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    } else if (!RTLCResetEffectiveKeys(_sharedProfileURL, _sharedAppID, _s.usingSharedProfile,
+                                       NSUserDefaults.standardUserDefaults, keys)) return NO;
+
+    if (scope == RTLCResetPosition || scope == RTLCResetAll) _s.landscapeFraction = NAN;
+    if (scope == RTLCResetBehavior || scope == RTLCResetAll) [self clearPendingTap];
+    if (scope == RTLCResetPosition) {
+        [self refreshEffectiveProfile];
+        [self layoutIfNeeded];
+        return YES;
+    }
+    BOOL wasSharing = panel->_s.sharingEnabled, idleWasOn = panel->_s.idleRetraction;
+    BOOL appearanceReset = scope == RTLCResetAppearance || scope == RTLCResetAll;
+    _s.previewIdle = NO;
+    panel->_s.followingActiveSlider = NO;
+    if (appearanceReset) panel->_s.activeThumbPercent = 100;
+    [self applyProfileToPanel:panel state:[self refreshEffectiveProfile]];
+    [panel refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:appearanceReset];
+    [self layoutIfNeeded];
+    return YES;
+}
+- (void)panelDidUpdateSettings:(RTLCSettingsController *)panel {
+    if (!panel) return;
+    NSMutableDictionary *patch = [NSMutableDictionary dictionary];
+    if (panel->_s.idleRetraction != _s.idleRetraction) patch[RTLCKey(RTLCKeyIdle)] = @(panel->_s.idleRetraction);
+    if (panel->_s.islandAvoidance != _s.islandAvoidance) patch[RTLCKey(RTLCKeyIsland)] = @(panel->_s.islandAvoidance);
+    if (panel->_s.sizePercent != _s.sizePercent) patch[RTLCKey(RTLCKeySizePercent)] = @(panel->_s.sizePercent);
+    if (panel->_s.activePercent != _s.activePercent) patch[RTLCKey(RTLCKeyActivePercent)] = @(panel->_s.activePercent);
+    if (panel->_s.idlePercent != _s.idlePercent) patch[RTLCKey(RTLCKeyIdlePercent)] = @(panel->_s.idlePercent);
+    if (panel->_s.captureRequested != _s.captureRequested) patch[RTLCKey(RTLCKeyCapture)] = @(panel->_s.captureRequested);
+    [self persistProfilePatch:patch];
+    if (_s.islandAvoidance != panel->_s.islandAvoidance) [self setNeedsLayout];
+    _s.idleRetraction = panel->_s.idleRetraction;
+    _s.islandAvoidance = panel->_s.islandAvoidance;
+    if (panel->_s.sizePercent != _s.sizePercent) {
+        _s.sizePercent = panel->_s.sizePercent;
+        [self resizeButton];
+    }
+    _s.activePercent = panel->_s.activePercent;
+    _s.idlePercent = panel->_s.idlePercent;
+    _s.previewIdle = panel->_s.previewIdle;
+    if (panel->_s.captureRequested != _s.captureRequested) {
+        _s.captureRequested = panel->_s.captureRequested;
+        _s.captureAttempted = NO;
+        [self refreshCaptureLayer];
+    }
+    [self layoutIfNeeded];
+    [self wakeOverlay];
+}
 - (BOOL)openSettingsWithFeedback:(BOOL)feedback {
     [self clearPendingTap];
     UIWindow *window = self.window;
-    if (self.suspended || self.opening || self.failureAlert ||
-        !isActiveWindow(window) || !RTLCIsGuestApp()) return NO;
-    if (self.settingsPanel) {
-        if (self.settingsClosing || self.returnAfterSettings || [self settingsHasActiveSubpanel]) return NO;
-        // Recognize and preview the normal settings gesture without stacking sheets.
-        if (feedback) [self.settingsFeedback selectionChanged];
+    if (_s.suspended || _s.opening || _failureAlert || !isActiveWindow(window) || !RTLCIsGuestApp()) return NO;
+    if (_settingsPanel) {
+        if (_s.settingsClosing || _s.returnAfterSettings || [self settingsHasActiveSubpanel]) return NO;
+        if (feedback) [_settingsFeedback selectionChanged];
         return YES;
     }
-    UIViewController *presenter = window.rootViewController;
-    while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+    UIViewController *presenter = RTLCTopController(window);
     if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
         presenter.isBeingPresented || presenter.transitionCoordinator ||
         [presenter isKindOfClass:UIAlertController.class]) return NO;
     NSDictionary *state = [self refreshEffectiveProfile];
     RTLCSettingsController *panel = [[RTLCSettingsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    panel->_overlay = self;
+    NSUInteger generation = ++_s.settingsGeneration;
+    panel->_s.generation = generation;
     [self applyProfileToPanel:panel state:state];
-    __weak RTLCEdgeOverlay *weakOverlay = self;
-    __weak RTLCSettingsController *weakPanel = panel;
-    NSUInteger generation = ++self.settingsGeneration;
-    self.settingsClosing = NO;
-    self.closingTapTracking = NO;
-    self.returnAfterSettings = NO;
-    panel.onClosing = ^{
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (overlay.settingsGeneration == generation) overlay.settingsClosing = YES;
-    };
-    panel.onDismiss = ^{
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay || overlay.settingsGeneration != generation) return;
-        overlay.settingsGeneration++;
-        BOOL queuedReturn = overlay.returnAfterSettings;
-        overlay.settingsPanel = nil;
-        overlay.settingsClosing = NO;
-        overlay.returnAfterSettings = NO;
-        overlay.previewIdle = NO;
-        [overlay refreshEffectiveProfile];
-        if (queuedReturn && !overlay.suspended && isActiveWindow(overlay.window))
-            [overlay returnToLCWithFeedback:NO];
-    };
-    panel.onSettingsGestureChange = ^(BOOL doubleTap) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay || overlay.doubleTapSettings == doubleTap) return;
-        [overlay clearPendingTap];
-        overlay.doubleTapSettings = doubleTap;
-        [overlay persistProfilePatch:@{RTLCSettingsGestureKey: @(doubleTap)}];
-    };
-    panel.onDepthChange = ^(NSInteger depth) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        [overlay persistProfilePatch:@{RTLCIdleDepthKey: @(depth)}];
-        overlay.idleDepth = depth;
-        [overlay wake];
-    };
-    panel.onTimingChange = ^(RTLCTimingKind kind, NSInteger value) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay) return;
-        NSString *key;
-        if (kind == RTLCTimingIdle) {
-            overlay.idleDelay = value;
-            key = RTLCIdleDelayKey;
-        } else if (kind == RTLCTimingDrag) {
-            overlay.dragHold = value;
-            key = RTLCDragHoldKey;
-        } else if (kind == RTLCTimingHold) {
-            overlay.settingsHold = value;
-            key = RTLCSettingsHoldKey;
-        } else {
-            [overlay clearPendingTap];
-            overlay.settingsDouble = value;
-            key = RTLCSettingsDoubleKey;
-        }
-        [overlay persistProfilePatch:@{key: @(value)}];
-        if (kind == RTLCTimingIdle) [overlay wake];
-    };
-    panel.onSharingChange = ^BOOL(BOOL globalSwitch, BOOL enabled) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        RTLCSettingsController *settings = weakPanel;
-        if (!overlay || !settings) return NO;
-        BOOL saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-            if (globalSwitch) return RTLCSharedSetEnabled(shared, enabled);
-            return RTLCSharedSetExcluded(shared, overlay.sharedAppID, enabled);
-        });
-        if (!saved) return NO;
-        BOOL wasSharing = settings.sharingEnabled;
-        BOOL idleWasOn = settings.idleRetraction;
-        overlay.previewIdle = NO;
-        settings.followingActiveSlider = NO;
-        [overlay applyProfileToPanel:settings state:[overlay refreshEffectiveProfile]];
-        [settings refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:NO];
-        return YES;
-    };
-    panel.onSync = ^BOOL(BOOL usingGlobal) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        RTLCSettingsController *settings = weakPanel;
-        if (!overlay || !settings || !settings.sharingAvailable) return NO;
-        BOOL saved;
-        if (usingGlobal) {
-            NSDictionary *shared = RTLCSharedRead(overlay.sharedProfileURL);
-            saved = RTLCCopySharedToLocal(shared, overlay.sharedAppID, NSUserDefaults.standardUserDefaults, RTLCProfileKeys());
-        } else {
-            NSDictionary *local = RTLCLocalProfile();
-            saved = RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-                return RTLCSharedReplaceFromLocal(shared, overlay.sharedAppID, local);
-            });
-        }
-        if (saved && !settings.sharingHasProfile) {
-            settings.sharingHasProfile = YES;
-            [settings refreshVisibleProfileAfterSharing:settings.sharingEnabled idleWasOn:settings.idleRetraction resetting:NO];
-        }
-        return saved;
-    };
-    panel.onReset = ^BOOL(RTLCResetScope scope) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        RTLCSettingsController *settings = weakPanel;
-        NSArray<NSString *> *keys = RTLCKeysForReset(scope);
-        if (!overlay || !settings || !keys.count) return NO;
+    _s.settingsClosing = NO;
+    _s.closingTapTracking = NO;
+    _s.returnAfterSettings = NO;
 
-        if (scope == RTLCResetAll) {
-            if (overlay.sharedProfileURL &&
-                (settings.sharingEnabled || [NSFileManager.defaultManager fileExistsAtPath:overlay.sharedProfileURL.path]) &&
-                !RTLCSharedWrite(overlay.sharedProfileURL, ^BOOL(NSMutableDictionary *shared) {
-                    [shared removeAllObjects];
-                    return YES;
-                })) return NO;
-            // Full reset is the explicit exception: reset the current independent profile
-            // and discard global settings. Other apps' local settings remain untouched.
-            for (NSString *key in keys) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
-        } else if (!RTLCResetEffectiveKeys(overlay.sharedProfileURL, overlay.sharedAppID, overlay.usingSharedProfile,
-                                           NSUserDefaults.standardUserDefaults, keys)) return NO;
-
-        if (scope == RTLCResetPosition || scope == RTLCResetAll) overlay.landscapeFraction = NAN;
-        if (scope == RTLCResetBehavior || scope == RTLCResetAll) [overlay clearPendingTap];
-        if (scope == RTLCResetPosition) {
-            [overlay refreshEffectiveProfile];
-            [overlay layoutIfNeeded];
-            return YES;
-        }
-        BOOL wasSharing = settings.sharingEnabled;
-        BOOL idleWasOn = settings.idleRetraction;
-        BOOL appearanceReset = scope == RTLCResetAppearance || scope == RTLCResetAll;
-        overlay.previewIdle = NO;
-        settings.followingActiveSlider = NO;
-        if (appearanceReset) settings.activeThumbPercent = 100;
-        [overlay applyProfileToPanel:settings state:[overlay refreshEffectiveProfile]];
-        [settings refreshVisibleProfileAfterSharing:wasSharing idleWasOn:idleWasOn resetting:appearanceReset];
-        [overlay layoutIfNeeded];
-        return YES;
-    };
-    panel.onChange = ^(BOOL idle, BOOL island, BOOL capture, NSInteger size, NSInteger active, NSInteger resting, BOOL previewIdle) {
-        RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay) return;
-        NSMutableDictionary *patch = [NSMutableDictionary dictionary];
-        if (idle != overlay.idleRetraction) patch[RTLCIdleKey] = @(idle);
-        if (island != overlay.islandAvoidance) patch[RTLCIslandKey] = @(island);
-        if (size != overlay.sizePercent) patch[RTLCSizePercentKey] = @(size);
-        if (active != overlay.activePercent) patch[RTLCActivePercentKey] = @(active);
-        if (resting != overlay.idlePercent) patch[RTLCIdlePercentKey] = @(resting);
-        if (capture != overlay.captureRequested) patch[RTLCCaptureKey] = @(capture);
-        [overlay persistProfilePatch:patch];
-        if (overlay.islandAvoidance != island) [overlay setNeedsLayout];
-        overlay.idleRetraction = idle;
-        overlay.islandAvoidance = island;
-        if (size != overlay.sizePercent) {
-            overlay.sizePercent = size;
-            [overlay resizeButton];
-        }
-        overlay.activePercent = active;
-        overlay.idlePercent = resting;
-        overlay.previewIdle = previewIdle;
-        if (capture != overlay.captureRequested) {
-            overlay.captureRequested = capture;
-            overlay.captureAttempted = NO;
-            [overlay refreshCaptureLayer];
-        }
-        [overlay layoutIfNeeded];
-        [overlay wake];
-    };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent],
-                                                  [UISheetPresentationControllerDetent largeDetent]];
+                                                [UISheetPresentationControllerDetent largeDetent]];
     nav.sheetPresentationController.prefersGrabberVisible = YES;
     nav.presentationController.delegate = panel;
-    self.settingsPanel = nav;
-    [self wake];
-    if (feedback) [self.settingsFeedback selectionChanged];
+    _settingsPanel = nav;
+    [self wakeOverlay];
+    if (feedback) [_settingsFeedback selectionChanged];
+    __weak RTLCEdgeOverlay *weakOverlay = self;
     void (^checkSettingsOverlayOrder)(void) = ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
-        if (!overlay || overlay.settingsGeneration != generation || overlay.settingsClosing ||
-            overlay.settingsPanel != nav || overlay.suspended) return;
+        if (!overlay || overlay->_s.settingsGeneration != generation || overlay->_s.settingsClosing ||
+            overlay->_settingsPanel != nav || overlay->_s.suspended) return;
         UIWindow *hostWindow = overlay.window;
         if (hostWindow && overlay.superview == hostWindow && hostWindow.subviews.lastObject != overlay) {
             [hostWindow bringSubviewToFront:overlay];
             [overlay setNeedsLayout];
         }
     };
-    // Check as soon as UIKit accepts the presentation request, then again when
-    // the transition completes in case it inserted additional siblings later.
     [presenter presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:checkSettingsOverlayOrder];
     checkSettingsOverlayOrder();
     return YES;
 }
-- (void)returnToLC { [self returnToLCWithFeedback:YES]; }
 - (void)returnToLCWithFeedback:(BOOL)feedback {
     [self clearPendingTap];
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    if (self.suspended || self.opening || self.failureAlert || now < self.nextOpenTime ||
+    if (_s.suspended || _s.opening || _failureAlert || now < _s.nextOpenTime ||
         !self.window || !RTLCIsGuestApp()) return;
-    if (self.settingsPanel) {
-        if (self.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
-        // A committed manual dismissal still queues a single return. A stable
-        // settings sheet does not need to dismiss before opening the return URL.
-        if (self.settingsClosing) {
-            self.returnAfterSettings = YES;
-            if (feedback) [self.tapFeedback impactOccurred];
+    if (_settingsPanel) {
+        if (_s.returnAfterSettings || [self settingsHasActiveSubpanel]) return;
+        if (_s.settingsClosing) {
+            _s.returnAfterSettings = YES;
+            if (feedback) [_tapFeedback impactOccurred];
             return;
         }
     }
-    self.opening = YES;
-    NSUInteger request = ++self.requestID;
+    _s.opening = YES;
+    NSUInteger request = ++_s.requestID;
     __weak RTLCEdgeOverlay *weakOverlay = self;
     // Don't permanently block the control if the system never calls back.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         RTLCEdgeOverlay *overlay = weakOverlay;
-        if (overlay.requestID == request && overlay.opening) {
-            overlay.opening = NO;
-            overlay.requestID++;
+        if (overlay && overlay->_s.requestID == request && overlay->_s.opening) {
+            overlay->_s.opening = NO;
+            overlay->_s.requestID++;
         }
     });
-    self.nextOpenTime = now + 1;
-    if (feedback) [self.tapFeedback impactOccurred];
-    [UIApplication.sharedApplication openURL:[NSURL URLWithString:RTLCReturnURL] options:@{}
-                          completionHandler:^(BOOL accepted) {
+    _s.nextOpenTime = now + 1;
+    if (feedback) [_tapFeedback impactOccurred];
+    NSURL *url = [NSURL URLWithString:@"livecontainer://livecontainer-launch?bundle-name=ui"];
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL accepted) {
         dispatch_async(dispatch_get_main_queue(), ^{
             RTLCEdgeOverlay *overlay = weakOverlay;
-            if (!overlay || overlay.requestID != request || overlay.suspended) return;
-            overlay.opening = NO;
+            if (!overlay || overlay->_s.requestID != request || overlay->_s.suspended) return;
+            overlay->_s.opening = NO;
             if (accepted) return;
-            overlay.nextOpenTime = 0;
+            overlay->_s.nextOpenTime = 0;
             UIWindow *window = overlay.window;
-            if (!isActiveWindow(window) || overlay.failureAlert) return;
-            UIViewController *presenter = window.rootViewController;
-            while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+            if (!isActiveWindow(window) || overlay->_failureAlert) return;
+            UIViewController *presenter = RTLCTopController(window);
             if (presenter.viewIfLoaded.window != window || presenter.isBeingDismissed ||
                 presenter.isBeingPresented || [presenter isKindOfClass:UIAlertController.class]) return;
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:RTLCText(@"无法返回 LiveContainer",
-            @"Unable to Return to LiveContainer",
-            @"無法返回 LiveContainer",
-            @"LiveContainer に戻れません",
-            @"LiveContainer로 돌아갈 수 없음")
-                message:RTLCText(@"当前 App 无法打开 LiveContainer 返回链接。",
-            @"This app couldn't open the LiveContainer return link.",
-            @"目前 App 無法開啟 LiveContainer 返回連結。",
-            @"この App から LiveContainer の戻るリンクを開けませんでした。",
-            @"이 앱에서 LiveContainer 돌아가기 링크를 열 수 없습니다.") preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:RTLCText(@"好", @"OK", @"好", @"OK", @"확인") style:UIAlertActionStyleDefault handler:nil]];
-            overlay.failureAlert = alert;
-            [presenter presentViewController:alert animated:YES completion:nil];
+            overlay->_failureAlert = RTLCShowOKAlert(presenter, RTLC_S_RETURN_FAIL_TITLE, RTLC_S_RETURN_FAIL_MSG);
         });
     }];
 }
@@ -2956,9 +2572,7 @@ static UIView *RTLCWindowHitTest(UIWindow *window, SEL selector, CGPoint point, 
     CGPoint local = [overlay convertPoint:point fromView:window];
     UIView *hit = [overlay hitTest:local withEvent:event];
     if (!hit) return normal;
-    UIViewController *top = window.rootViewController;
-    while (top.presentedViewController) top = top.presentedViewController;
-    return [top isKindOfClass:UIAlertController.class] ? normal : hit;
+    return [RTLCTopController(window) isKindOfClass:UIAlertController.class] ? normal : hit;
 }
 
 static void RTLCInstallWindowHitTest(void) {
@@ -2969,7 +2583,6 @@ static void RTLCInstallWindowHitTest(void) {
     RTLCOriginalWindowHitTest = (UIView *(*)(UIWindow *, SEL, CGPoint, UIEvent *))method_getImplementation(method);
     class_replaceMethod(cls, selector, (IMP)RTLCWindowHitTest, method_getTypeEncoding(method));
 }
-
 #endif
 
 static void refreshWindow(UIWindow *window, BOOL selected) {
@@ -2983,15 +2596,15 @@ static void refreshWindow(UIWindow *window, BOOL selected) {
     }
     if (!overlay) {
         overlay = [[RTLCEdgeOverlay alloc] initWithFrame:window.bounds];
-        // Keep the guest overlay above ordinary sibling layers in the same window.
         overlay.layer.zPosition = 1000;
         objc_setAssociatedObject(window, &overlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (overlay.superview != window) [window addSubview:overlay];
     else if (window.subviews.lastObject != overlay) [window bringSubviewToFront:overlay];
-    [overlay resume];
+    [overlay resumeOverlay];
     [overlay setNeedsLayout];
 }
+
 static void refresh(void) {
     UIApplication *app = UIApplication.sharedApplication;
     BOOL isGuest = RTLCIsGuestApp();
@@ -3012,27 +2625,40 @@ static void refresh(void) {
         if (legacyWindow && !legacyWindow.windowScene) refreshWindow(legacyWindow, isGuest && isCandidate(legacyWindow));
     }
 }
+
+static BOOL RTLCRefreshPending;
+static void RTLCRunRefresh(void *ctx) {
+    (void)ctx;
+    RTLCRefreshPending = NO;
+    refresh();
+}
 static void scheduleRefresh(void) {
-    static BOOL pending;
-    if (pending) return;
-    pending = YES;
-    dispatch_async(dispatch_get_main_queue(), ^{ pending = NO; refresh(); });
+    if (RTLCRefreshPending) return;
+    RTLCRefreshPending = YES;
+    dispatch_async_f(dispatch_get_main_queue(), NULL, RTLCRunRefresh);
+}
+
+static void RTLCStartMain(void *ctx) {
+    (void)ctx;
+    // The launcher can load global tweaks too (LCLoadTweaksToSelf).
+    // Guest state is populated before TweakLoader runs in a guest process.
+    if (!RTLCIsGuestApp()) return;
+#if RTLC_WINDOW_FALLBACK
+    RTLCInstallWindowHitTest();
+#endif
+    NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+    const __unsafe_unretained NSNotificationName names[] = {
+        UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification,
+        UIWindowDidResignKeyNotification, UIWindowDidBecomeVisibleNotification,
+        UIWindowDidBecomeHiddenNotification, UIWindowDidBecomeKeyNotification
+    };
+    for (size_t i = 0; i < 6; ++i) {
+        [notifications addObserverForName:names[i] object:nil queue:NSOperationQueue.mainQueue
+                               usingBlock:^(NSNotification *note) { scheduleRefresh(); }];
+    }
+    scheduleRefresh();
 }
 
 __attribute__((constructor)) static void RTLCStart(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // The launcher can load global tweaks too (LCLoadTweaksToSelf).
-        // Guest state is populated before TweakLoader runs in a guest process.
-        if (!RTLCIsGuestApp()) return;
-#if RTLC_WINDOW_FALLBACK
-        RTLCInstallWindowHitTest();
-#endif
-        NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
-        for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification,
-             UIWindowDidResignKeyNotification, UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification, UIWindowDidBecomeKeyNotification]) {
-            [notifications addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
-                                   usingBlock:^(NSNotification *note) { scheduleRefresh(); }];
-        }
-        scheduleRefresh();
-    });
+    dispatch_async_f(dispatch_get_main_queue(), NULL, RTLCStartMain);
 }
