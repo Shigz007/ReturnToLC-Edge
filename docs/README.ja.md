@@ -1,6 +1,6 @@
 # ReturnToLC Edge
 
-[English](README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | 日本語 | [한국어](README.ko.md)
+[English](../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | 日本語 | [한국어](README.ko.md)
 
 LiveContainer 内で App を実行中、画面端のフローティングエッジボタンをタップするだけで LiveContainer のホーム画面へ戻れます。App スイッチャーやショートカットの設定は不要です。
 
@@ -63,5 +63,5 @@ GitHub Actions を実行するか、iPhoneOS 26 以降の SDK が入った Mac �
 
 ## 謝辞とライセンス
 
-* **謝辞**：コントリビューターと参考プロジェクトについては [CREDITS.md](CREDITS.md) をご覧ください。
-* **ライセンス**：ReturnToLC Edge は [GNU AGPL-3.0](https://github.com/Shigz007/ReturnToLC-Edge/blob/main/LICENSE) ライセンスの下で公開されています。
+* **謝辞**：コントリビューターと参考プロジェクトについては [CREDITS.md](../CREDITS.md) をご覧ください。
+* **ライセンス**：ReturnToLC Edge は [GNU AGPL-3.0](../LICENSE) ライセンスの下で公開されています。

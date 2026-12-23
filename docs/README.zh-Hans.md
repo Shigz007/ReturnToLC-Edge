@@ -1,6 +1,6 @@
 # ReturnToLC Edge
 
-[English](README.md) | 简体中文 | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
+[English](../README.md) | 简体中文 | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 在 LiveContainer 里运行 App 时，轻点屏幕边缘的悬浮侧键，即可返回 LiveContainer 主界面。不用开多任务，也不用折腾快捷指令。
 
@@ -62,5 +62,5 @@
 
 ## 致谢与许可证
 
-* **致谢**：查看 [CREDITS.md](CREDITS.md) 了解贡献者与相关参考项目。
-* **许可证**：ReturnToLC Edge 使用 [GNU AGPL-3.0](https://github.com/Shigz007/ReturnToLC-Edge/blob/main/LICENSE) 许可证。
+* **致谢**：查看 [CREDITS.md](../CREDITS.md) 了解贡献者与相关参考项目。
+* **许可证**：ReturnToLC Edge 使用 [GNU AGPL-3.0](../LICENSE) 许可证。

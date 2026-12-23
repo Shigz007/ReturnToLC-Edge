@@ -1,6 +1,6 @@
 # ReturnToLC Edge
 
-English | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
+English | [简体中文](docs/README.zh-Hans.md) | [繁體中文](docs/README.zh-Hant.md) | [日本語](docs/README.ja.md) | [한국어](docs/README.ko.md)
 
 While running an app inside LiveContainer, tap the floating edge button to return to the LiveContainer launcher. No multitasking or Shortcuts setup required.
 
@@ -64,4 +64,4 @@ Outputs are written to `out/`, including the `arm64` `.dylib` and `SHA256SUMS.tx
 ## Credits & License
 
 * **Credits**: See [CREDITS.md](CREDITS.md) for contributors and referenced projects.
-* **License**: ReturnToLC Edge is licensed under [GNU AGPL-3.0](https://github.com/Shigz007/ReturnToLC-Edge/blob/main/LICENSE).
+* **License**: ReturnToLC Edge is licensed under [GNU AGPL-3.0](LICENSE).

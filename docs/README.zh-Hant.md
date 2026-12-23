@@ -1,6 +1,6 @@
 # ReturnToLC Edge
 
-[English](README.md) | [简体中文](README.zh-Hans.md) | 繁體中文 | [日本語](README.ja.md) | [한국어](README.ko.md)
+[English](../README.md) | [简体中文](README.zh-Hans.md) | 繁體中文 | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 在 LiveContainer 裡執行 App 時，輕點螢幕邊緣的懸浮側鍵，即可返回 LiveContainer 主畫面。不用開啟多工切換器，也不必設定捷徑。
 
@@ -62,5 +62,5 @@
 
 ## 致謝與授權條款
 
-* **致謝**：請參閱 [CREDITS.md](CREDITS.md) 了解貢獻者與相關參考專案。
-* **授權條款**：ReturnToLC Edge 採用 [GNU AGPL-3.0](https://github.com/Shigz007/ReturnToLC-Edge/blob/main/LICENSE) 授權條款。
+* **致謝**：請參閱 [CREDITS.md](../CREDITS.md) 了解貢獻者與相關參考專案。
+* **授權條款**：ReturnToLC Edge 採用 [GNU AGPL-3.0](../LICENSE) 授權條款。

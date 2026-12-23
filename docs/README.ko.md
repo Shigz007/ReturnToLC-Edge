@@ -1,6 +1,6 @@
 # ReturnToLC Edge
 
-[English](README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | 한국어
+[English](../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | 한국어
 
 LiveContainer 안에서 앱을 실행 중일 때 화면 가장자리의 플로팅 엣지 버튼을 탭하면 바로 LiveContainer 메인 화면으로 돌아갑니다. 멀티태스킹 전환이나 단축어 설정이 필요 없습니다.
 
@@ -63,5 +63,5 @@ GitHub Actions 워크플로를 실행하거나 iPhoneOS 26 이상 SDK가 설치�
 
 ## 크레딧 및 라이선스
 
-* **크레딧**: 기여자 및 참고 프로젝트는 [CREDITS.md](CREDITS.md)를 확인하세요.
-* **라이선스**: ReturnToLC Edge는 [GNU AGPL-3.0](https://github.com/Shigz007/ReturnToLC-Edge/blob/main/LICENSE) 라이선스로 배포됩니다.
+* **크레딧**: 기여자 및 참고 프로젝트는 [CREDITS.md](../CREDITS.md)를 확인하세요.
+* **라이선스**: ReturnToLC Edge는 [GNU AGPL-3.0](../LICENSE) 라이선스로 배포됩니다.
