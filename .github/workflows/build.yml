@@ -25,18 +25,18 @@ jobs:
           exit 1
       - name: Test, build and verify the arm64 iOS dylib
         run: |
-          RTLC_WINDOW_FALLBACK=0 bash build.sh
-          mkdir -p out/no-hook
-          cp out/ReturnToLC.dylib out/no-hook/ReturnToLC.dylib
+          RTLC_LITE=1 bash build.sh
+          cp out/ReturnToLC.dylib out/ReturnToLC-Edge-Lite.dylib
           bash build.sh
+          cp out/ReturnToLC.dylib out/ReturnToLC-Edge.dylib
           cd out
-          shasum -a 256 ReturnToLC.dylib no-hook/ReturnToLC.dylib > SHA256SUMS.txt
+          shasum -a 256 ReturnToLC-Edge.dylib ReturnToLC-Edge-Lite.dylib > SHA256SUMS.txt
           shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ReturnToLC-dylib
           path: |
-            out/ReturnToLC.dylib
-            out/no-hook/ReturnToLC.dylib
+            out/ReturnToLC-Edge.dylib
+            out/ReturnToLC-Edge-Lite.dylib
             out/SHA256SUMS.txt
           if-no-files-found: error

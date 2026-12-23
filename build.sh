@@ -14,6 +14,8 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror tests/shared-
 out/test-shared-profile
 optimization="${RTLC_SIZE_OPT:--Oz}"
 case "$optimization" in -Os|-Oz) ;; *) echo "Unsupported optimization flag" >&2; exit 1;; esac
+lite="${RTLC_LITE:-0}"
+case "$lite" in 0|1) ;; *) echo "Unsupported RTLC_LITE value" >&2; exit 1;; esac
 compiler_flags=("$optimization" -fmerge-all-constants)
 if [[ "$optimization" == -Oz ]]; then
     compiler_flags+=(-mllvm -enable-machine-outliner=always -mllvm -machine-outliner-reruns=2)
@@ -27,9 +29,9 @@ if [[ "${RTLC_STRIP_META:-1}" == 1 ]]; then
 fi
 xcrun --sdk iphoneos clang -arch arm64 -isysroot "$sdk" -miphoneos-version-min=15.0 \
     -fobjc-arc -fblocks "${compiler_flags[@]}" -fvisibility=hidden -Wall -Wextra -Werror -Wno-unused-parameter \
-    -DRTLC_WINDOW_FALLBACK="${RTLC_WINDOW_FALLBACK:-1}" -dynamiclib Tweak.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
+    -DRTLC_LITE="$lite" -DRTLC_WINDOW_FALLBACK="${RTLC_WINDOW_FALLBACK:-1}" -dynamiclib Tweak.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
     "${linker_flags[@]}" \
-    -current_version 0.5.0 -compatibility_version 0.2.0 -o out/ReturnToLC.dylib
+    -current_version 0.6.0 -compatibility_version 0.2.0 -o out/ReturnToLC.dylib
 if [[ "${RTLC_STRIP_LOCAL:-1}" == 1 ]]; then
     xcrun strip -x out/ReturnToLC.dylib
 fi
